@@ -93,9 +93,10 @@ function paintChords(ctx, items, vp, dpr, semis, key, nashville) {
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   for (const toks of lines.values()) {
-    const chordToks = toks.filter((t) => isChord(t.text));
-    // A chord line is mostly chords; this keeps words like "A" in lyrics untouched.
-    if (!chordToks.length || chordToks.length / toks.length < 0.6) continue;
+    const real = toks.filter((t) => !/^(\||\|\||I{1,4}|\/|-|%|x\d+|\(build\))$/i.test(t.text) && !/^(intro|verse|chorus|bridge|interlude|outro|tag|ending|instrumental)\s*\d*:?$/i.test(t.text));
+    const chordToks = real.filter((t) => isChord(t.text));
+    // A chord line is mostly chords (bar marks and labels aside); this keeps words like "A" in lyrics untouched.
+    if (!chordToks.length || chordToks.length / real.length < 0.6) continue;
     for (const t of chordToks) {
       const inner = t.text.replace(/^\(|\)$/g, '');
       const next = transposeChord(inner.replace('♯', '#').replace('♭', 'b'), semis, key, nashville);

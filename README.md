@@ -4,6 +4,8 @@ Shared chord charts, PDFs and setlists for the worship team. Next.js on Vercel, 
 
 ## What's in it
 - **Library**: chord charts typed as `[G]Amazing [C]grace` or pasted from SongSelect ChordPro; PDF uploads.
+- **Convert PDF to chart**: chord-chart and lead-sheet PDFs with real text are turned into typed charts (chords lined up over syllables, split lead-sheet syllables rejoined, stacked verses get the same chords). The original PDF stays attached.
+- **Stage view** (dark, gold chords, green section labels, two columns), full screen, and Print / Save as PDF.
 - **Transpose and capo** for charts and PDFs. PDFs that contain real text (SongSelect, PraiseCharts, exported docs) get their chords repainted in the new key; scanned PDFs show as-is.
 - **Nashville numbers**, lyrics-only view, text size, two columns, auto-scroll, Bluetooth page-turner support (arrow / Page Up/Down keys).
 - **Team and personal libraries**: the team library is shared; *Mine* is private to each person. "Make my copy" creates a personal version of a team song (your own PDF, capo chart or notes). When that song comes up in a set you see your version, with a button to switch to the team's. Personal songs can be shared with the team, which sends them to New songs.

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PdfChart from './PdfChart';
+import { pdfToChart } from '@/lib/pdfToChart';
 import {
   ALL_KEYS, parseChart, transposeChord, transposeKey, semisBetween, shapeKey,
   readDirectives, chordsOverLyricsToInline,
@@ -48,7 +49,8 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const [useMine, setUseMine] = useState({}); // team songId -> true/false: show my version in sets
   const [toast, setToast] = useState('');
   const [online, setOnline] = useState(true);
-  const [prefs, setPrefs] = useState({ fs: 22, two: false, nash: false, lyr: false, speed: 30, zoom: 1 });
+  const [prefs, setPrefs] = useState({ fs: 22, two: true, nash: false, lyr: false, speed: 30, zoom: 1, stage: true });
+  const [showPdf, setShowPdf] = useState(false);
   const [lead, setLead] = useState(false);
   const [follow, setFollow] = useState(false);
   const [liveInfo, setLiveInfo] = useState(null);
@@ -109,7 +111,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   }, [tab, setData, setMode, idx, songId, songs, override, useMine]);
 
   useEffect(() => { if (current?.id) getSong(current.id).catch((e) => say(e.message)); }, [current?.id]); // eslint-disable-line
-  useEffect(() => { if (paneRef.current) paneRef.current.scrollTop = 0; setScrolling(false); }, [current?.id, idx]);
+  useEffect(() => { if (paneRef.current) paneRef.current.scrollTop = 0; setScrolling(false); setShowPdf(false); }, [current?.id, idx]);
 
   // ---------- Lead / Follow (only when turned on in Settings) ----------
   const liveOn = !!settings.live_enabled;
@@ -353,7 +355,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                 onSaveOffline={saveOffline} onDeleted={() => { setSetData(null); loadSets(); }} onSaved={loadSets} />
             ) : current && song ? (
               <>
-                <Toolbar current={current} song={song} prefs={prefs} setPrefs={setPrefs} scrolling={scrolling} setScrolling={setScrolling}
+                <Toolbar current={current} song={song} prefs={prefs} setPrefs={setPrefs} scrolling={scrolling} setScrolling={setScrolling} showPdf={showPdf} setShowPdf={setShowPdf}
                   onKeyCapo={changeKeyCapo}
                   onBack={() => { if (!current.inSet) setSongId(null); else if (leader) setSetMode('edit'); else setSetData(null); }}
                   extra={current.inSet ? (current.mineId && (
@@ -367,7 +369,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                       {song.scope === 'personal' && !song.linked_song_id && <button onClick={() => shareWithTeam(song.id)}>Share with team</button>}
                     </>
                   )} />
-                <div className="scrollpane" ref={paneRef}>
+                <div className={'scrollpane' + (prefs.stage ? ' stage' : '')} ref={paneRef}>
                   {song.status === 'requested' && !current.inSet && (
                     <div className="req">
                       <strong>Song request from {song.requested_by || 'the team'}</strong>
@@ -376,7 +378,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                       {leader && <div className="grp"><button className="pri" onClick={() => setStatus(song.id, 'library')}>Add to library</button><button onClick={() => setStatus(song.id, 'declined')}>Decline</button></div>}
                     </div>
                   )}
-                  <SongView song={song} current={current} prefs={prefs} settings={settings} />
+                  <SongView song={song} current={current} prefs={prefs} settings={settings} showPdf={showPdf} />
                 </div>
                 {current.inSet && (
                   <div className="nav">
@@ -412,9 +414,10 @@ function Welcome({ tab, leader }) {
   );
 }
 
-function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKeyCapo, onBack, extra }) {
+function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKeyCapo, onBack, extra, showPdf, setShowPdf }) {
   const p = (patch) => setPrefs((x) => ({ ...x, ...patch }));
-  const isPdf = song.kind === 'pdf';
+  const isPdf = song.kind === 'pdf' || showPdf;
+  const full = () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch {} };
   return (
     <div className="bar">
       <button className="back" onClick={onBack}>‹ Back</button>
@@ -444,12 +447,16 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
         <button className={scrolling ? 'on' : ''} onClick={() => setScrolling(!scrolling)}>{scrolling ? 'Stop' : 'Scroll'}</button>
         <input type="range" min="5" max="120" value={prefs.speed} onChange={(e) => p({ speed: +e.target.value })} aria-label="Scroll speed" style={{ width: 90, minHeight: 'auto', padding: 0 }} />
       </div>
+      {song.kind === 'chart' && song.pdf_key && <button className={showPdf ? 'on' : ''} onClick={() => setShowPdf(!showPdf)}>Original PDF</button>}
+      <button className={prefs.stage ? 'on' : ''} onClick={() => p({ stage: !prefs.stage })} title="Dark stage view">Stage</button>
+      <button onClick={full} aria-label="Full screen">⛶</button>
+      <button onClick={() => window.print()}>Print / PDF</button>
       {extra}
     </div>
   );
 }
 
-function SongView({ song, current, prefs, settings }) {
+function SongView({ song, current, prefs, settings, showPdf }) {
   const shown = shapeKey(current.key, current.capo); // the key the player reads
   const semis = semisBetween(song.key, shown);
   return (
@@ -457,12 +464,12 @@ function SongView({ song, current, prefs, settings }) {
       <div className="songh"><h2>{song.title}</h2></div>
       <div className="meta">
         <span>Key <b>{current.key}</b>{current.key !== song.key && ` (written in ${song.key})`}</span>
-        {current.capo > 0 && <span>Capo <b>{current.capo}</b> · play <b>{shown}</b> shapes</span>}
+        {current.capo > 0 && <span className="capo">Capo {current.capo} · {shown} shapes</span>}
         {song.bpm && <span><b>{song.bpm}</b> bpm</span>}
         {song.time_sig && <span><b>{song.time_sig}</b></span>}
         {song.artist && <span>{song.artist}</span>}
       </div>
-      {song.kind === 'pdf' ? (
+      {song.kind === 'pdf' || showPdf ? (
         song.pdf_key ? <PdfChart url={`/api/songs/${song.id}/pdf`} semis={semis} displayKey={shown} nashville={prefs.nash} zoom={prefs.zoom} showOriginal={prefs.orig} /> : <p className="hint">No PDF uploaded yet.</p>
       ) : (
         <ChartBody body={song.body} semis={semis} keyName={shown} prefs={prefs} />
@@ -486,6 +493,11 @@ function ChartBody({ body, semis, keyName, prefs }) {
           {s.label && <h3>{s.label}</h3>}
           {s.lines.map((l, j) => l.blank ? <div className="ln" key={j}>&nbsp;</div>
             : l.note !== undefined ? <div className="ln note" key={j}>{l.note}</div>
+            : l.bars ? (
+              <div className="ln barline chordonly" key={j}>
+                {l.bars.map((b, k) => b.chord ? <span className="c" key={k}>{transposeChord(b.chord, semis, keyName, prefs.nash)}</span> : <span className="bm" key={k}>{b.mark}</span>)}
+              </div>
+            )
             : (
               <div className={'ln' + (l.chordOnly ? ' chordonly' : '')} key={j}>
                 {l.segs.map((g, k) => (
@@ -505,6 +517,23 @@ function ChartBody({ body, semis, keyName, prefs }) {
 function SongEditor({ draft, setDraft, onSave, onCancel, onDelete, say, leader }) {
   const f = (k) => (e) => setDraft({ ...draft, [k]: e.target.value });
   const [uploading, setUploading] = useState(false);
+  const [pdfFile, setPdfFile] = useState(null);
+  const convert = async () => {
+    try {
+      say('Reading the PDF…');
+      const buf = pdfFile ? await pdfFile.arrayBuffer() : await (await fetch(`/api/songs/${draft.id}/pdf`)).arrayBuffer();
+      const r = await pdfToChart(buf, pdfFile?.name || draft.pdf_name || '');
+      if (r.scanned) { say('This PDF is a scanned image, so there’s no text to convert. Keep it as a PDF.'); return; }
+      const m = r.meta;
+      setDraft((d) => ({
+        ...d, kind: 'chart', body: r.body,
+        title: d.title && d.title !== (pdfFile?.name || '').replace(/\.pdf$/i, '') ? d.title : m.title || d.title,
+        artist: d.artist || m.artist || '', ccli_number: d.ccli_number || m.ccli_number || '', copyright: d.copyright || m.copyright || '',
+        key: m.key && !m.keyGuessed ? m.key : d.key === 'G' && m.key ? m.key : d.key,
+      }));
+      say(m.keyGuessed ? 'Converted. Check the key — I guessed it from the first chord.' : 'Converted. Give the chord placement a quick look, then Save.');
+    } catch (e) { say('Couldn’t read that PDF'); }
+  };
   const isRequest = draft.status === 'requested';
   const upload = async (file) => {
     if (!file) return;
@@ -512,8 +541,9 @@ function SongEditor({ draft, setDraft, onSave, onCancel, onDelete, say, leader }
     try {
       const fd = new FormData(); fd.append('file', file);
       const r = await api('/api/upload', { method: 'POST', body: fd });
+      setPdfFile(file);
       setDraft((d) => ({ ...d, ...r, kind: 'pdf', title: d.title || file.name.replace(/\.pdf$/i, '') }));
-      say('PDF uploaded');
+      say('PDF uploaded — tap Convert to chart for the best view');
     } catch (e) { say(e.message); }
     setUploading(false);
   };
@@ -560,11 +590,14 @@ function SongEditor({ draft, setDraft, onSave, onCancel, onDelete, say, leader }
             <label>PDF chart (up to 4 MB)<input type="file" accept="application/pdf,.pdf" onChange={(e) => upload(e.target.files?.[0])} /></label>
             {uploading && <p className="mut">Uploading…</p>}
             {draft.pdf_name && <p className="mut">Current file: <b>{draft.pdf_name}</b></p>}
+            {draft.pdf_key && <div className="grp"><button className="pri" onClick={convert}>Convert to chart (recommended)</button></div>}
+            {draft.pdf_key && <p className="hint">Converting turns the PDF’s chords and lyrics into a typed chart: stage view, two columns, perfect transposing and capo. Works for chord charts and lead sheets that contain real text. The original PDF stays attached — tap <b>Original PDF</b> on the song to see it.</p>}
             <p className="hint">Set <b>Original key</b> to the key the PDF is written in, so transposing lands right. Chord changes work on PDFs with real text, like SongSelect or PraiseCharts downloads; scanned paper charts show as-is.</p>
           </>
         ) : (
           <>
             <p className="hint">Chords in brackets before the syllable: <b>[G]Amazing [G7]grace</b>. Sections: <b>Verse 1:</b>, <b>Chorus:</b> or <b>{'{Bridge}'}</b>. A line starting with <b>#</b> is a band note. From SongSelect, download <b>ChordPro</b> and paste it here, then tap Fill details.</p>
+            {draft.pdf_key && <p className="mut small">Converted from <b>{draft.pdf_name}</b> — the original PDF stays attached.</p>}
             <label>Chart<textarea spellCheck={false} value={draft.body || ''} onChange={f('body')} /></label>
             <div className="grp">
               <button onClick={importChordPro}>Fill details from ChordPro</button>

@@ -77,6 +77,10 @@ main.detail { display: flex; flex-direction: column; min-height: 0; }
 .c { color: var(--red); font-weight: 700; min-height: 1.2em; padding-right: .4em; white-space: pre; }
 .lyr .c, .lyr .chordonly { display: none; }
 .note { color: var(--mut); font-style: italic; }
+.barline { display: flex; flex-wrap: wrap; gap: .15em .5em; align-items: baseline; }
+.barline .c { padding: 0; min-height: 0; }
+.bm { color: var(--mut); font-weight: 400; }
+.stage .bm { color: #8a929c; }
 .ccli { margin-top: 32px; font-size: 12px; color: var(--mut); border-top: 1px solid var(--line); padding-top: 8px; }
 .pdfpages { display: grid; gap: 16px; justify-items: center; }
 .pdfpages canvas { max-width: 100%; box-shadow: 0 1px 6px rgba(0,0,0,.15); background: #fff; }
@@ -108,4 +112,29 @@ th { font-size: 13px; color: var(--mut); font-weight: 600; }
   .scrollpane { padding: 16px 16px 40vh; }
   .sheet.two { columns: 1; }
   .form { padding: 16px; }
+}
+
+/* Stage view: dark like a music stand app — gold chords, white lyrics, green section labels */
+.scrollpane.stage { background: #000; color: #f4f4f4; }
+.stage .c { color: #f5b942; }
+.stage .sec h3 { color: #6fcf7a; text-transform: uppercase; letter-spacing: .02em; }
+.stage .songh h2, .stage .meta b { color: #fff; }
+.stage .meta, .stage .ccli, .stage .note { color: #a8b0ba; }
+.stage .ccli { border-color: #2a2f36; }
+.stage .hint, .stage .req { background: #14181d; color: #d7dbe0; }
+.capo { background: #2f6b3a; color: #fff; padding: 0 8px; border-radius: 6px; font-weight: 600; }
+
+/* Print / Save as PDF: just the chart, black on white, two columns */
+@media print {
+  @page { margin: 14mm; }
+  body { background: #fff !important; color: #000 !important; overflow: visible; }
+  .top, .banner, aside, .bar, .nav, .toast, .req, .hint { display: none !important; }
+  .app, .body, main.detail { display: block !important; height: auto !important; }
+  .scrollpane, .scrollpane.stage { overflow: visible !important; padding: 0 !important; background: #fff !important; color: #000 !important; }
+  .c, .stage .c { color: #000 !important; }
+  .sec h3, .stage .sec h3 { color: #000 !important; }
+  .sheet { font-size: 12pt !important; }
+  .sheet.two { columns: 2; }
+  .meta, .ccli { color: #333 !important; }
+  .capo { background: none; color: #000; border: 1px solid #000; }
 }
