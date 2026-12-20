@@ -75,6 +75,7 @@ main.detail { display: flex; flex-direction: column; min-height: 0; }
 .ln { white-space: pre-wrap; line-height: 1.25; margin: 0 0 .35em; }
 .seg { display: inline-flex; flex-direction: column; vertical-align: bottom; }
 .c { color: var(--red); font-weight: 700; min-height: 1.2em; padding-right: .4em; white-space: pre; }
+.seg > span:last-child { min-height: 1.25em; }
 .lyr .c, .lyr .chordonly { display: none; }
 .note { color: var(--mut); font-style: italic; }
 .barline { display: flex; flex-wrap: wrap; gap: .15em .5em; align-items: baseline; }
