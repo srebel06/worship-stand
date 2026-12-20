@@ -4,3 +4,4 @@ node_modules
 public/pdf.worker.min.mjs
 .vercel
 public/pdfjs
+!.env.example
