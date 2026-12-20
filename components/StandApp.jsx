@@ -49,7 +49,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const [useMine, setUseMine] = useState({}); // team songId -> true/false: show my version in sets
   const [toast, setToast] = useState('');
   const [online, setOnline] = useState(true);
-  const [prefs, setPrefs] = useState({ fs: 22, two: true, nash: false, lyr: false, speed: 30, zoom: 1, stage: true });
+  const [prefs, setPrefs] = useState({ fs: 18, two: true, nash: false, lyr: false, speed: 30, zoom: 1, stage: true });
   const [showPdf, setShowPdf] = useState(false);
   const [lead, setLead] = useState(false);
   const [follow, setFollow] = useState(false);

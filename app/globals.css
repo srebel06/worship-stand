@@ -36,7 +36,7 @@ a { color: var(--blue); }
 .authCard h1 span, .brand span { color: var(--red); }
 
 /* app shell */
-.app { display: grid; grid-template-rows: auto auto 1fr; height: 100dvh; }
+.app { display: flex; flex-direction: column; height: 100dvh; }
 .top { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .brand { font-size: 22px; margin-right: 10px; }
 .tabs { display: flex; gap: 6px; overflow-x: auto; }
@@ -45,7 +45,7 @@ a { color: var(--blue); }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mut); display: inline-block; }
 .dot.go { background: var(--red); }
 .banner { background: var(--red); color: #fff; padding: 6px 16px; font-size: 14px; }
-.body { display: grid; grid-template-columns: 330px minmax(0, 1fr); min-height: 0; }
+.body { display: grid; grid-template-columns: 330px minmax(0, 1fr); min-height: 0; flex: 1; }
 aside { border-right: 1px solid var(--line); background: var(--pan); display: flex; flex-direction: column; min-height: 0; }
 aside .search { padding: 12px; display: flex; gap: 8px; }
 .list { overflow: auto; flex: 1; padding: 0 8px 16px; }

@@ -5,3 +5,4 @@ public/pdf.worker.min.mjs
 .vercel
 public/pdfjs
 !.env.example
+demo/out
