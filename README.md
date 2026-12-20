@@ -1,0 +1,32 @@
+# Worship Stand
+
+Shared chord charts, PDFs and setlists for the worship team. Next.js on Vercel, Neon for the database, sign-in (Managed Better Auth) and PDF storage.
+
+## What's in it
+- **Library**: chord charts typed as `[G]Amazing [C]grace` or pasted from SongSelect ChordPro; PDF uploads.
+- **Transpose and capo** for charts and PDFs. PDFs that contain real text (SongSelect, PraiseCharts, exported docs) get their chords repainted in the new key; scanned PDFs show as-is.
+- **Nashville numbers**, lyrics-only view, text size, two columns, auto-scroll, Bluetooth page-turner support (arrow / Page Up/Down keys).
+- **New songs**: anyone can request a song (chart, PDF or just a link). Leaders add it to the library or decline it.
+- **Setlists** with a key and capo for each song, drafts, and "Post to team".
+- **Lead / Follow** (off by default, turn on in Settings): a leader drives the set and everyone's screen follows.
+- **CCLI**: song number and copyright on each chart, license number in Settings, usage report with CSV download.
+- **Slack**: posts new song requests and posted setlists to a channel through an incoming webhook.
+- **Offline**: installs to the home screen; "Save offline" on a setlist stores every chart and PDF on the device. Editing needs a connection.
+- **Logins**: email and password. Only emails an admin adds under **Team** can sign up. The first person to sign up becomes the admin.
+
+## Roles
+- **Admin**: everything, plus Team and Settings.
+- **Leader**: edit songs and setlists, approve requests, lead, CCLI report.
+- **Musician**: view, follow, request songs, save offline.
+
+## Run locally
+```
+cp .env.example .env.local   # fill in values
+npm install
+npm run dev
+```
+
+## Deploy (Vercel)
+1. Import this repo in Vercel.
+2. Add every variable from `.env.example` under Settings → Environment Variables.
+3. Deploy, then add the site address (e.g. `https://worship-stand.vercel.app`) as a trusted domain in Neon: Console → worship-stand → Auth → Domains.

@@ -1,0 +1,670 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PdfChart from './PdfChart';
+import {
+  ALL_KEYS, parseChart, transposeChord, transposeKey, semisBetween, shapeKey,
+  readDirectives, chordsOverLyricsToInline,
+} from '@/lib/music';
+
+const api = async (path, opts = {}) => {
+  const res = await fetch(path, {
+    ...opts,
+    headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
+    body: opts.body && !(opts.body instanceof FormData) ? JSON.stringify(opts.body) : opts.body,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || (navigator.onLine ? 'Something went wrong' : 'You’re offline'));
+  return data;
+};
+
+const todayISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const fmtDate = (d) => {
+  if (!d) return 'No date';
+  const [y, m, dd] = String(d).slice(0, 10).split('-').map(Number);
+  return new Date(y, m - 1, dd).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+};
+const loadPrefs = () => { try { return JSON.parse(localStorage.getItem('ws-prefs') || '{}'); } catch { return {}; } };
+
+export default function StandApp({ me, settings: initialSettings, signOut }) {
+  const leader = me.role === 'admin' || me.role === 'leader';
+  const admin = me.role === 'admin';
+  const [settings, setSettings] = useState(initialSettings || {});
+  const [tab, setTab] = useState('library');
+  const [songs, setSongs] = useState([]);
+  const [sets, setSets] = useState([]);
+  const [songCache, setSongCache] = useState({});
+  const [songId, setSongId] = useState(null);
+  const [setData, setSetData] = useState(null); // full set with items
+  const [setMode, setSetMode] = useState('edit'); // 'edit' | 'play'
+  const [idx, setIdx] = useState(0);
+  const [override, setOverride] = useState({}); // songId -> {key, capo} outside of sets
+  const [draft, setDraft] = useState(null);
+  const [q, setQ] = useState('');
+  const [toast, setToast] = useState('');
+  const [online, setOnline] = useState(true);
+  const [prefs, setPrefs] = useState({ fs: 22, two: false, nash: false, lyr: false, speed: 30, zoom: 1 });
+  const [lead, setLead] = useState(false);
+  const [follow, setFollow] = useState(false);
+  const [liveInfo, setLiveInfo] = useState(null);
+  const [scrolling, setScrolling] = useState(false);
+  const paneRef = useRef(null);
+
+  const say = useCallback((m) => { setToast(m); clearTimeout(say.t); say.t = setTimeout(() => setToast(''), 2200); }, []);
+
+  useEffect(() => { setPrefs((p) => ({ ...p, ...loadPrefs() })); }, []);
+  useEffect(() => { try { localStorage.setItem('ws-prefs', JSON.stringify(prefs)); } catch {} }, [prefs]);
+
+  // Offline support: register the service worker and track connection.
+  useEffect(() => {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    const up = () => setOnline(navigator.onLine);
+    up();
+    addEventListener('online', up); addEventListener('offline', up);
+    return () => { removeEventListener('online', up); removeEventListener('offline', up); };
+  }, []);
+
+  const loadSongs = useCallback(() => api('/api/songs').then(setSongs).catch((e) => say(e.message)), [say]);
+  const loadSets = useCallback(() => api('/api/sets').then(setSets).catch((e) => say(e.message)), [say]);
+  useEffect(() => { loadSongs(); loadSets(); }, [loadSongs, loadSets]);
+
+  const getSong = useCallback(async (id, fresh) => {
+    if (!fresh && songCache[id]) return songCache[id];
+    const s = await api('/api/songs/' + id);
+    setSongCache((c) => ({ ...c, [id]: s }));
+    return s;
+  }, [songCache]);
+
+  const openSet = useCallback(async (id, mode = 'edit', position = 0) => {
+    try {
+      const s = await api('/api/sets/' + id);
+      setSetData(s); setSetMode(mode); setIdx(position); setTab('sets');
+    } catch (e) { say(e.message); }
+  }, [say]);
+
+  // What's on screen right now
+  const current = useMemo(() => {
+    if (tab === 'sets' && setData && setMode === 'play') {
+      const it = setData.items[idx];
+      if (!it) return null;
+      return { id: it.song_id, key: it.key || it.song_key, capo: it.capo || 0, inSet: true };
+    }
+    if ((tab === 'library' || tab === 'new') && songId) {
+      const base = songs.find((s) => s.id === songId);
+      const o = override[songId] || {};
+      return { id: songId, key: o.key || base?.key || 'G', capo: o.capo || 0, inSet: false };
+    }
+    return null;
+  }, [tab, setData, setMode, idx, songId, songs, override]);
+
+  useEffect(() => { if (current?.id) getSong(current.id).catch((e) => say(e.message)); }, [current?.id]); // eslint-disable-line
+  useEffect(() => { if (paneRef.current) paneRef.current.scrollTop = 0; setScrolling(false); }, [current?.id, idx]);
+
+  // ---------- Lead / Follow (only when turned on in Settings) ----------
+  const liveOn = !!settings.live_enabled;
+  useEffect(() => {
+    if (!liveOn || !lead || !current?.inSet || !setData) return;
+    api('/api/live', { method: 'POST', body: { set_id: setData.id, song_id: current.id, position: idx, key: current.key, capo: current.capo } }).catch((e) => say(e.message));
+  }, [lead, liveOn, setData?.id, idx, current?.key, current?.capo]); // eslint-disable-line
+
+  useEffect(() => {
+    if (!liveOn || !follow) return;
+    let stop = false, lastAt = '';
+    const poll = async () => {
+      try {
+        const l = await api('/api/live');
+        if (!stop && l && l.updated_at !== lastAt && l.set_id) {
+          lastAt = l.updated_at;
+          setLiveInfo(l);
+          if (!setData || setData.id !== l.set_id) await openSet(l.set_id, 'play', l.position || 0);
+          else { setSetMode('play'); setIdx(l.position || 0); setTab('sets'); }
+        }
+      } catch {}
+      if (!stop) setTimeout(poll, 2000);
+    };
+    poll();
+    return () => { stop = true; };
+  }, [follow, liveOn, setData?.id]); // eslint-disable-line
+
+  // ---------- auto-scroll ----------
+  useEffect(() => {
+    if (!scrolling) return;
+    let raf, last = 0;
+    const tick = (t) => {
+      const el = paneRef.current;
+      if (el) {
+        if (last) el.scrollTop += prefs.speed * (t - last) / 1000;
+        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) { setScrolling(false); return; }
+      }
+      last = t; raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [scrolling, prefs.speed]);
+
+  // ---------- page-turner pedals / keyboard ----------
+  useEffect(() => {
+    const onKey = (e) => {
+      if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+      const el = paneRef.current;
+      if (!el) return;
+      const inSet = current?.inSet && setData;
+      const last = setData ? setData.items.length - 1 : 0;
+      const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+      const atTop = el.scrollTop <= 2;
+      if (['PageDown', 'ArrowDown', ' '].includes(e.key)) {
+        e.preventDefault();
+        if (atEnd && inSet && idx < last) setIdx(idx + 1); else el.scrollBy({ top: el.clientHeight * 0.8, behavior: 'smooth' });
+      } else if (['PageUp', 'ArrowUp'].includes(e.key)) {
+        e.preventDefault();
+        if (atTop && inSet && idx > 0) setIdx(idx - 1); else el.scrollBy({ top: -el.clientHeight * 0.8, behavior: 'smooth' });
+      } else if (e.key === 'ArrowRight' && inSet && idx < last) setIdx(idx + 1);
+      else if (e.key === 'ArrowLeft' && inSet && idx > 0) setIdx(idx - 1);
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [current, setData, idx]);
+
+  // ---------- key / capo changes ----------
+  const changeKeyCapo = async (patch) => {
+    if (current.inSet) {
+      const items = setData.items.map((it, i) => (i === idx ? { ...it, ...patch } : it));
+      setSetData({ ...setData, items });
+      if (leader) {
+        try { await api('/api/sets/' + setData.id, { method: 'PUT', body: { ...setData, items } }); } catch (e) { say(e.message); }
+      }
+    } else {
+      setOverride((o) => ({ ...o, [current.id]: { key: current.key, capo: current.capo, ...o[current.id], ...patch } }));
+    }
+  };
+
+  // ---------- save set offline ----------
+  const saveOffline = async () => {
+    if (!setData) return;
+    say('Saving set for offline…');
+    try {
+      await fetch('/'); await fetch('/api/songs'); await fetch('/api/sets'); await fetch('/api/sets/' + setData.id);
+      for (const it of setData.items) {
+        const s = await getSong(it.song_id, true);
+        if (s.kind === 'pdf') await fetch(`/api/songs/${s.id}/pdf`);
+      }
+      await fetch('/pdf.worker.min.mjs'); await import('pdfjs-dist');
+      say(`Saved ${setData.items.length} songs — this set will open without internet`);
+    } catch { say('Could not save everything — check your connection'); }
+  };
+
+  // ---------- song editor ----------
+  const newSong = (asRequest) => {
+    setDraft({ title: '', artist: '', key: 'G', bpm: '', time_sig: '4/4', kind: 'chart', body: 'Verse 1:\n', ccli_number: '', copyright: '', reference_url: '', request_note: '', status: asRequest ? 'requested' : 'library' });
+    setTab(asRequest ? 'new' : 'library');
+  };
+  const editSong = async (id) => { const s = await getSong(id, true); setDraft({ ...s }); };
+  const saveSong = async () => {
+    try {
+      if (draft.id) await api('/api/songs/' + draft.id, { method: 'PUT', body: draft });
+      else {
+        const r = await api('/api/songs', { method: 'POST', body: draft });
+        draft.id = r.id;
+        if (r.status === 'requested') say('Request sent — leaders will see it in New songs');
+      }
+      setSongCache((c) => { const n = { ...c }; delete n[draft.id]; return n; });
+      await loadSongs();
+      setSongId(draft.id); setDraft(null); say('Saved');
+    } catch (e) { say(e.message); }
+  };
+  const setStatus = async (id, status) => {
+    try {
+      const s = await getSong(id, true);
+      await api('/api/songs/' + id, { method: 'PUT', body: { ...s, status } });
+      await loadSongs();
+      setSongCache((c) => { const n = { ...c }; delete n[id]; return n; });
+      say(status === 'library' ? 'Added to the library' : 'Declined');
+    } catch (e) { say(e.message); }
+  };
+  const deleteSong = async (id) => {
+    if (!window.__confirmDelete || window.__confirmDelete !== id) { window.__confirmDelete = id; say('Tap Delete again to confirm'); return; }
+    window.__confirmDelete = null;
+    try { await api('/api/songs/' + id, { method: 'DELETE' }); setDraft(null); setSongId(null); loadSongs(); say('Deleted'); } catch (e) { say(e.message); }
+  };
+
+  // ---------- lists ----------
+  const library = songs.filter((s) => s.status === 'library');
+  const requests = songs.filter((s) => s.status === 'requested');
+  const ql = q.toLowerCase();
+  const filtered = (tab === 'new' ? requests : library).filter((s) => !ql || `${s.title} ${s.artist || ''} ${s.ccli_number || ''}`.toLowerCase().includes(ql));
+
+  const detailOpen = !!draft || (tab === 'sets' ? !!setData : (tab === 'library' || tab === 'new') ? !!songId : true);
+  const listTab = ['library', 'new', 'sets'].includes(tab);
+
+  const song = current ? songCache[current.id] : null;
+
+  return (
+    <div className="app">
+      <div className="top">
+        <div className="brand">Worship <span>stand</span></div>
+        <div className="tabs">
+          <button className={tab === 'library' ? 'on' : ''} onClick={() => { setTab('library'); setDraft(null); }}>Library</button>
+          <button className={tab === 'new' ? 'on' : ''} onClick={() => { setTab('new'); setDraft(null); setSongId(null); }}>New songs{requests.length > 0 && <span className="badge">{requests.length}</span>}</button>
+          <button className={tab === 'sets' ? 'on' : ''} onClick={() => { setTab('sets'); setDraft(null); }}>Setlists</button>
+          {leader && <button className={tab === 'report' ? 'on' : ''} onClick={() => { setTab('report'); setDraft(null); }}>CCLI report</button>}
+          {admin && <button className={tab === 'team' ? 'on' : ''} onClick={() => { setTab('team'); setDraft(null); }}>Team</button>}
+          {admin && <button className={tab === 'settings' ? 'on' : ''} onClick={() => { setTab('settings'); setDraft(null); }}>Settings</button>}
+        </div>
+        <div className="right">
+          {liveOn && (<>
+            <span className={'dot' + (lead || (follow && liveInfo) ? ' go' : '')} />
+            {leader && <button className={lead ? 'on' : ''} onClick={() => { setLead(!lead); setFollow(false); if (!lead) say('Open a set to lead it'); }}>Lead</button>}
+            <button className={follow ? 'on' : ''} onClick={() => { setFollow(!follow); setLead(false); }}>Follow</button>
+          </>)}
+          <form action={signOut}><button className="link" title={me.email}>Sign out</button></form>
+        </div>
+      </div>
+      {!online && <div className="banner">Offline — showing songs saved on this device. Changes need a connection.</div>}
+      {online && follow && liveInfo && <div className="banner">Following {liveInfo.leader || 'the leader'}</div>}
+
+      <div className={'body' + (detailOpen ? ' open' : '')} style={!listTab ? { gridTemplateColumns: '1fr' } : undefined}>
+        {listTab && (
+          <aside>
+            {tab !== 'sets' ? (
+              <div className="search">
+                <input placeholder="Search title, author or CCLI #" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search songs" />
+                {tab === 'library' && leader && <button className="pri" onClick={() => newSong(false)}>New</button>}
+                {tab === 'new' && <button className="pri" onClick={() => newSong(true)}>Request</button>}
+              </div>
+            ) : (
+              <div className="search">
+                {leader ? <button className="pri" style={{ width: '100%' }} onClick={async () => {
+                  try { const r = await api('/api/sets', { method: 'POST', body: { name: 'Sunday service', service_date: todayISO() } }); await loadSets(); openSet(r.id); } catch (e) { say(e.message); }
+                }}>New setlist</button> : <p className="mut small" style={{ margin: 0 }}>Setlists your leaders post show up here.</p>}
+              </div>
+            )}
+            <div className="list">
+              {tab !== 'sets' && filtered.map((s) => (
+                <button key={s.id} className={'item' + (s.id === songId && !draft ? ' sel' : '')} onClick={() => { setSongId(s.id); setDraft(null); }}>
+                  <span>
+                    <span className="t">{s.title}{s.kind === 'pdf' && <span className="tag">PDF</span>}</span>
+                    <span className="s">{tab === 'new' ? `Requested by ${s.requested_by || 'team'}` : s.artist || ''}</span>
+                  </span>
+                  <span className="k">{s.key}</span>
+                </button>
+              ))}
+              {tab !== 'sets' && filtered.length === 0 && (
+                <p className="mut" style={{ padding: 16 }}>{tab === 'new' ? 'No song requests right now. Anyone on the team can tap Request to suggest one.' : leader ? 'No songs yet. Tap New to add a chart or upload a PDF.' : 'No songs yet.'}</p>
+              )}
+              {tab === 'sets' && sets.filter((s) => leader || s.published).map((s) => (
+                <button key={s.id} className={'item' + (setData?.id === s.id ? ' sel' : '')} onClick={() => openSet(s.id, leader ? 'edit' : 'play')}>
+                  <span><span className="t">{s.name}{!s.published && <span className="tag">Draft</span>}</span><span className="s">{fmtDate(s.service_date)} · {s.songs} songs</span></span>
+                </button>
+              ))}
+            </div>
+          </aside>
+        )}
+
+        <main className="detail">
+          {draft ? (
+            <SongEditor draft={draft} setDraft={setDraft} onSave={saveSong} onCancel={() => setDraft(null)} onDelete={leader && draft.id ? () => deleteSong(draft.id) : null} say={say} leader={leader} />
+          ) : tab === 'team' ? <Team say={say} me={me} />
+            : tab === 'settings' ? <Settings say={say} onSaved={setSettings} />
+            : tab === 'report' ? <Report />
+            : tab === 'sets' && setData && setMode === 'edit' ? (
+              <SetEditor setData={setData} setSetData={setSetData} songs={library} leader={leader} say={say}
+                onBack={() => setSetData(null)} onPlay={(i = 0) => { setIdx(i); setSetMode('play'); }}
+                onSaveOffline={saveOffline} onDeleted={() => { setSetData(null); loadSets(); }} onSaved={loadSets} />
+            ) : current && song ? (
+              <>
+                <Toolbar current={current} song={song} prefs={prefs} setPrefs={setPrefs} scrolling={scrolling} setScrolling={setScrolling}
+                  onKeyCapo={changeKeyCapo}
+                  onBack={() => { if (!current.inSet) setSongId(null); else if (leader) setSetMode('edit'); else setSetData(null); }}
+                  extra={!current.inSet && (
+                    <>
+                      {(leader || (song.status === 'requested' && song.created_by === me.email)) && <button onClick={() => editSong(song.id)}>Edit</button>}
+                    </>
+                  )} />
+                <div className="scrollpane" ref={paneRef}>
+                  {song.status === 'requested' && !current.inSet && (
+                    <div className="req">
+                      <strong>Song request from {song.requested_by || 'the team'}</strong>
+                      {song.request_note && <span>{song.request_note}</span>}
+                      {song.reference_url?.startsWith('https://') && <a href={song.reference_url} target="_blank" rel="noreferrer">Listen / reference link</a>}
+                      {leader && <div className="grp"><button className="pri" onClick={() => setStatus(song.id, 'library')}>Add to library</button><button onClick={() => setStatus(song.id, 'declined')}>Decline</button></div>}
+                    </div>
+                  )}
+                  <SongView song={song} current={current} prefs={prefs} settings={settings} />
+                </div>
+                {current.inSet && (
+                  <div className="nav">
+                    <button disabled={idx === 0} onClick={() => setIdx(idx - 1)}>‹ Previous</button>
+                    <span className="pos">{idx + 1} of {setData.items.length}</span>
+                    <button disabled={idx >= setData.items.length - 1} onClick={() => setIdx(idx + 1)}>Next ›</button>
+                    {!leader && <button style={{ flex: 'none' }} onClick={saveOffline}>Save offline</button>}
+                  </div>
+                )}
+              </>
+            ) : current ? <p className="empty">Loading…</p>
+            : tab === 'sets' && setData && setMode === 'play' && setData.items.length === 0 ? <div className="empty"><h2>No songs in this set yet</h2></div>
+            : <Welcome tab={tab} leader={leader} />}
+        </main>
+      </div>
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </div>
+  );
+}
+
+function Welcome({ tab, leader }) {
+  if (tab === 'new') return (
+    <div className="empty"><h2>New songs</h2>
+      <p>This is the team’s list of songs to introduce. Anyone can tap <b>Request</b> to suggest a song: type the chart, upload a PDF, or just add a title and a YouTube link.</p>
+      {leader ? <p>Open a request and tap <b>Add to library</b> to bring it in, or <b>Decline</b>.</p> : <p>Your worship leaders review requests and add the ones the church will learn.</p>}
+    </div>
+  );
+  if (tab === 'sets') return <div className="empty"><h2>Pick a setlist</h2><p>Open a set to see this week’s songs in order. Tap <b>Save offline</b> before service so it works without Wi-Fi.</p></div>;
+  return (
+    <div className="empty"><h2>Pick a song</h2>
+      <p>Charts use chords in brackets before the syllable: <b>[G]Amazing [C]grace</b>. SongSelect ChordPro files paste straight in. PDFs can be uploaded too, and their chords can be transposed when the PDF has real text.</p>
+    </div>
+  );
+}
+
+function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKeyCapo, onBack, extra }) {
+  const p = (patch) => setPrefs((x) => ({ ...x, ...patch }));
+  const isPdf = song.kind === 'pdf';
+  return (
+    <div className="bar">
+      <button className="back" onClick={onBack}>‹ Back</button>
+      <div className="grp">
+        <label htmlFor="keySel">Key</label>
+        <button aria-label="Down a half step" onClick={() => onKeyCapo({ key: transposeKey(current.key, -1) })}>−</button>
+        <select id="keySel" value={current.key} onChange={(e) => onKeyCapo({ key: e.target.value })}>
+          {ALL_KEYS.map((k) => <option key={k}>{k}</option>)}
+        </select>
+        <button aria-label="Up a half step" onClick={() => onKeyCapo({ key: transposeKey(current.key, 1) })}>+</button>
+      </div>
+      <div className="grp">
+        <label htmlFor="capoSel">Capo</label>
+        <select id="capoSel" value={current.capo} onChange={(e) => onKeyCapo({ capo: Number(e.target.value) })}>
+          {Array.from({ length: 10 }, (_, i) => <option key={i} value={i}>{i === 0 ? 'None' : i}</option>)}
+        </select>
+      </div>
+      <button className={prefs.nash ? 'on' : ''} onClick={() => p({ nash: !prefs.nash })}>1-4-5</button>
+      {!isPdf && <button className={prefs.lyr ? 'on' : ''} onClick={() => p({ lyr: !prefs.lyr })}>Lyrics only</button>}
+      <div className="grp">
+        <button aria-label="Smaller" onClick={() => isPdf ? p({ zoom: Math.max(0.6, +(prefs.zoom - 0.1).toFixed(1)) }) : p({ fs: Math.max(14, prefs.fs - 2) })}>A−</button>
+        <button aria-label="Bigger" onClick={() => isPdf ? p({ zoom: Math.min(2, +(prefs.zoom + 0.1).toFixed(1)) }) : p({ fs: Math.min(44, prefs.fs + 2) })}>A+</button>
+      </div>
+      {!isPdf && <button className={prefs.two ? 'on' : ''} onClick={() => p({ two: !prefs.two })}>2 columns</button>}
+      {isPdf && <button className={prefs.orig ? 'on' : ''} onClick={() => p({ orig: !prefs.orig })}>Original</button>}
+      <div className="grp">
+        <button className={scrolling ? 'on' : ''} onClick={() => setScrolling(!scrolling)}>{scrolling ? 'Stop' : 'Scroll'}</button>
+        <input type="range" min="5" max="120" value={prefs.speed} onChange={(e) => p({ speed: +e.target.value })} aria-label="Scroll speed" style={{ width: 90, minHeight: 'auto', padding: 0 }} />
+      </div>
+      {extra}
+    </div>
+  );
+}
+
+function SongView({ song, current, prefs, settings }) {
+  const shown = shapeKey(current.key, current.capo); // the key the player reads
+  const semis = semisBetween(song.key, shown);
+  return (
+    <>
+      <div className="songh"><h2>{song.title}</h2></div>
+      <div className="meta">
+        <span>Key <b>{current.key}</b>{current.key !== song.key && ` (written in ${song.key})`}</span>
+        {current.capo > 0 && <span>Capo <b>{current.capo}</b> · play <b>{shown}</b> shapes</span>}
+        {song.bpm && <span><b>{song.bpm}</b> bpm</span>}
+        {song.time_sig && <span><b>{song.time_sig}</b></span>}
+        {song.artist && <span>{song.artist}</span>}
+      </div>
+      {song.kind === 'pdf' ? (
+        song.pdf_key ? <PdfChart url={`/api/songs/${song.id}/pdf`} semis={semis} displayKey={shown} nashville={prefs.nash} zoom={prefs.zoom} showOriginal={prefs.orig} /> : <p className="hint">No PDF uploaded yet.</p>
+      ) : (
+        <ChartBody body={song.body} semis={semis} keyName={shown} prefs={prefs} />
+      )}
+      {(song.ccli_number || song.copyright) && (
+        <div className="ccli">
+          {song.copyright && <div>© {song.copyright}</div>}
+          {song.ccli_number && <div>CCLI Song # {song.ccli_number}{settings.ccli_license ? ` · CCLI License # ${settings.ccli_license}` : ''}</div>}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ChartBody({ body, semis, keyName, prefs }) {
+  const sections = useMemo(() => parseChart(body), [body]);
+  return (
+    <div className={'sheet' + (prefs.two ? ' two' : '') + (prefs.lyr ? ' lyr' : '')} style={{ '--fs': prefs.fs + 'px' }}>
+      {sections.map((s, i) => (
+        <div className="sec" key={i}>
+          {s.label && <h3>{s.label}</h3>}
+          {s.lines.map((l, j) => l.blank ? <div className="ln" key={j}>&nbsp;</div>
+            : l.note !== undefined ? <div className="ln note" key={j}>{l.note}</div>
+            : (
+              <div className={'ln' + (l.chordOnly ? ' chordonly' : '')} key={j}>
+                {l.segs.map((g, k) => (
+                  <span className="seg" key={k}>
+                    <span className="c">{g.chord ? transposeChord(g.chord, semis, keyName, prefs.nash) : ''}</span>
+                    <span>{g.text || (l.chordOnly ? ' ' : '')}</span>
+                  </span>
+                ))}
+              </div>
+            ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SongEditor({ draft, setDraft, onSave, onCancel, onDelete, say, leader }) {
+  const f = (k) => (e) => setDraft({ ...draft, [k]: e.target.value });
+  const [uploading, setUploading] = useState(false);
+  const isRequest = draft.status === 'requested';
+  const upload = async (file) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const fd = new FormData(); fd.append('file', file);
+      const r = await api('/api/upload', { method: 'POST', body: fd });
+      setDraft((d) => ({ ...d, ...r, kind: 'pdf', title: d.title || file.name.replace(/\.pdf$/i, '') }));
+      say('PDF uploaded');
+    } catch (e) { say(e.message); }
+    setUploading(false);
+  };
+  const importChordPro = () => {
+    const meta = readDirectives(draft.body);
+    const keys = Object.keys(meta);
+    if (!keys.length) { say('No {title:}, {key:} or {ccli:} lines found'); return; }
+    setDraft({ ...draft, ...meta });
+    say('Filled in ' + keys.join(', '));
+  };
+  return (
+    <>
+      <div className="bar">
+        <button className="back" onClick={onCancel}>‹ Back</button>
+        <strong style={{ marginRight: 'auto' }}>{draft.id ? 'Edit song' : isRequest ? 'Request a song' : 'New song'}</strong>
+        <button onClick={onCancel}>Cancel</button>
+        {onDelete && <button onClick={onDelete}>Delete</button>}
+        <button className="pri" onClick={onSave} disabled={uploading}>{isRequest && !draft.id ? 'Send request' : 'Save'}</button>
+      </div>
+      <div className="form">
+        {isRequest && !leader && <p className="hint">Your request goes to the New songs list for the leaders to review. A title and a link is enough; a chart or PDF helps.</p>}
+        <div className="row">
+          <label>Title<input value={draft.title || ''} onChange={f('title')} /></label>
+          <label>Author / artist<input value={draft.artist || ''} onChange={f('artist')} /></label>
+        </div>
+        <div className="row">
+          <label>Original key<select value={draft.key} onChange={f('key')}>{ALL_KEYS.map((k) => <option key={k}>{k}</option>)}</select></label>
+          <label>BPM<input inputMode="numeric" value={draft.bpm || ''} onChange={f('bpm')} /></label>
+          <label>Time<input value={draft.time_sig || ''} onChange={f('time_sig')} placeholder="4/4" /></label>
+          <label>CCLI Song #<input inputMode="numeric" value={draft.ccli_number || ''} onChange={f('ccli_number')} /></label>
+        </div>
+        <div className="row">
+          <label>Copyright line<input value={draft.copyright || ''} onChange={f('copyright')} placeholder="2019 Publisher Name" /></label>
+          <label>Reference link (YouTube, Spotify)<input type="url" value={draft.reference_url || ''} onChange={f('reference_url')} placeholder="https://" /></label>
+        </div>
+        {isRequest && <label>Why this song? (optional)<input value={draft.request_note || ''} onChange={f('request_note')} /></label>}
+        <div className="seg-toggle" role="group" aria-label="Chart type">
+          <button className={draft.kind === 'chart' ? 'on' : ''} onClick={() => setDraft({ ...draft, kind: 'chart' })}>Type or paste chart</button>
+          <button className={draft.kind === 'pdf' ? 'on' : ''} onClick={() => setDraft({ ...draft, kind: 'pdf' })}>Upload PDF</button>
+        </div>
+        {draft.kind === 'pdf' ? (
+          <>
+            <label>PDF chart (up to 4 MB)<input type="file" accept="application/pdf,.pdf" onChange={(e) => upload(e.target.files?.[0])} /></label>
+            {uploading && <p className="mut">Uploading…</p>}
+            {draft.pdf_name && <p className="mut">Current file: <b>{draft.pdf_name}</b></p>}
+            <p className="hint">Set <b>Original key</b> to the key the PDF is written in, so transposing lands right. Chord changes work on PDFs with real text, like SongSelect or PraiseCharts downloads; scanned paper charts show as-is.</p>
+          </>
+        ) : (
+          <>
+            <p className="hint">Chords in brackets before the syllable: <b>[G]Amazing [G7]grace</b>. Sections: <b>Verse 1:</b>, <b>Chorus:</b> or <b>{'{Bridge}'}</b>. A line starting with <b>#</b> is a band note. From SongSelect, download <b>ChordPro</b> and paste it here, then tap Fill details.</p>
+            <label>Chart<textarea spellCheck={false} value={draft.body || ''} onChange={f('body')} /></label>
+            <div className="grp">
+              <button onClick={importChordPro}>Fill details from ChordPro</button>
+              <button onClick={() => { setDraft({ ...draft, body: chordsOverLyricsToInline(draft.body || '') }); say('Converted — check chord placement'); }}>Convert chords-over-lyrics</button>
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function SetEditor({ setData, setSetData, songs, leader, say, onBack, onPlay, onSaveOffline, onDeleted, onSaved }) {
+  const [dirty, setDirty] = useState(false);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const upd = (patch) => { setSetData({ ...setData, ...patch }); setDirty(true); };
+  const items = setData.items;
+  const move = (i, d) => { const a = [...items]; [a[i], a[i + d]] = [a[i + d], a[i]]; upd({ items: a }); };
+  const save = async (extra = {}) => {
+    try {
+      await api('/api/sets/' + setData.id, { method: 'PUT', body: { ...setData, ...extra } });
+      setSetData({ ...setData, ...extra }); setDirty(false); onSaved(); say(extra.published ? 'Posted to the team' : 'Saved');
+    } catch (e) { say(e.message); }
+  };
+  return (
+    <>
+      <div className="bar">
+        <button className="back" onClick={onBack}>‹ Back</button>
+        <strong style={{ marginRight: 'auto' }}>{setData.name}</strong>
+        {leader && <button onClick={() => confirmDel ? api('/api/sets/' + setData.id, { method: 'DELETE' }).then(onDeleted).catch((e) => say(e.message)) : setConfirmDel(true)}>{confirmDel ? 'Tap again to delete' : 'Delete'}</button>}
+        <button onClick={onSaveOffline}>Save offline</button>
+        {leader && dirty && <button onClick={() => save()}>Save</button>}
+        {leader && !setData.published && <button onClick={() => save({ published: true })}>Post to team</button>}
+        {items.length > 0 && <button className="pri" onClick={() => { if (dirty) save(); onPlay(0); }}>Open set</button>}
+      </div>
+      <div className="form">
+        <div className="row">
+          <label>Name<input value={setData.name || ''} onChange={(e) => upd({ name: e.target.value })} disabled={!leader} /></label>
+          <label>Service date<input type="date" value={String(setData.service_date || '').slice(0, 10)} onChange={(e) => upd({ service_date: e.target.value })} disabled={!leader} /></label>
+        </div>
+        <label>Notes for the team<input value={setData.notes || ''} onChange={(e) => upd({ notes: e.target.value })} disabled={!leader} /></label>
+        {setData.published ? <p className="mut small">Posted — the team can see this set.</p> : <p className="mut small">Draft — only leaders can see it until you tap Post to team.</p>}
+        <div className="setrows">
+          {items.map((it, i) => (
+            <div className="setrow" key={it.id || i}>
+              <span className="n">{i + 1}</span>
+              <span className="t">{it.title}{it.kind === 'pdf' && <span className="tag">PDF</span>}</span>
+              <select aria-label="Key" value={it.key || it.song_key} disabled={!leader} onChange={(e) => upd({ items: items.map((x, j) => j === i ? { ...x, key: e.target.value } : x) })}>{ALL_KEYS.map((k) => <option key={k}>{k}</option>)}</select>
+              <select aria-label="Capo" value={it.capo || 0} disabled={!leader} onChange={(e) => upd({ items: items.map((x, j) => j === i ? { ...x, capo: Number(e.target.value) } : x) })}>{Array.from({ length: 10 }, (_, c) => <option key={c} value={c}>{c ? 'Capo ' + c : 'No capo'}</option>)}</select>
+              {leader && <><button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button aria-label="Move down" disabled={i === items.length - 1} onClick={() => move(i, 1)}>↓</button><button aria-label="Remove" onClick={() => upd({ items: items.filter((_, j) => j !== i) })}>✕</button></>}
+              <button onClick={() => { if (dirty) save(); onPlay(i); }}>Open</button>
+            </div>
+          ))}
+          {items.length === 0 && <p className="hint">No songs yet.</p>}
+        </div>
+        {leader && (
+          <select value="" aria-label="Add a song" onChange={(e) => { const s = songs.find((x) => x.id === e.target.value); if (s) upd({ items: [...items, { song_id: s.id, title: s.title, song_key: s.key, key: s.key, capo: 0, kind: s.kind }] }); }}>
+            <option value="">Add a song from the library…</option>
+            {songs.map((s) => <option key={s.id} value={s.id}>{s.title} ({s.key})</option>)}
+          </select>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Team({ say, me }) {
+  const [rows, setRows] = useState([]);
+  const [form, setForm] = useState({ email: '', name: '', role: 'musician' });
+  const load = () => api('/api/members').then(setRows).catch((e) => say(e.message));
+  useEffect(() => { load(); }, []); // eslint-disable-line
+  const add = async (e) => {
+    e.preventDefault();
+    try { await api('/api/members', { method: 'POST', body: form }); setForm({ email: '', name: '', role: 'musician' }); load(); say('Added — they can now create an account with that email'); } catch (x) { say(x.message); }
+  };
+  return (
+    <div className="form">
+      <h2 className="brand" style={{ fontSize: 30 }}>Team</h2>
+      <p className="mut">Only people on this list can create an account. <b>Leaders</b> edit songs and setlists and can lead. <b>Musicians</b> view, follow and request songs. <b>Admins</b> also manage the team and settings.</p>
+      <form className="row" onSubmit={add}>
+        <label>Email<input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+        <label>Name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+        <label>Role<select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="musician">Musician</option><option value="leader">Leader</option><option value="admin">Admin</option></select></label>
+        <button className="pri" style={{ alignSelf: 'end' }}>Add</button>
+      </form>
+      <table>
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.email}>
+              <td>{r.name}</td><td>{r.email}</td>
+              <td><select value={r.role} disabled={r.email === me.email} onChange={async (e) => { await api('/api/members', { method: 'POST', body: { ...r, role: e.target.value } }).catch((x) => say(x.message)); load(); }}><option value="musician">Musician</option><option value="leader">Leader</option><option value="admin">Admin</option></select></td>
+              <td>{r.email !== me.email && <button onClick={async () => { await api('/api/members', { method: 'DELETE', body: { email: r.email } }).catch((x) => say(x.message)); load(); }}>Remove</button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Settings({ say, onSaved }) {
+  const [s, setS] = useState(null);
+  useEffect(() => { api('/api/settings').then(setS).catch((e) => say(e.message)); }, []); // eslint-disable-line
+  if (!s) return <p className="empty">Loading…</p>;
+  const save = async (test) => {
+    try { await api('/api/settings', { method: 'PUT', body: { ...s, test_slack: test } }); onSaved({ church_name: s.church_name, ccli_license: s.ccli_license, live_enabled: s.live_enabled }); say(test ? 'Saved — check Slack for a test message' : 'Saved'); } catch (e) { say(e.message); }
+  };
+  return (
+    <div className="form">
+      <h2 className="brand" style={{ fontSize: 30 }}>Settings</h2>
+      <div className="row">
+        <label>Church name<input value={s.church_name || ''} onChange={(e) => setS({ ...s, church_name: e.target.value })} /></label>
+        <label>CCLI License #<input inputMode="numeric" value={s.ccli_license || ''} onChange={(e) => setS({ ...s, ccli_license: e.target.value })} /></label>
+      </div>
+      <label className="check"><input type="checkbox" checked={!!s.live_enabled} onChange={(e) => setS({ ...s, live_enabled: e.target.checked })} /> Turn on Lead / Follow (a leader drives the set and everyone’s screen follows)</label>
+      <label>Slack incoming webhook URL<input value={s.slack_webhook || ''} onChange={(e) => setS({ ...s, slack_webhook: e.target.value })} placeholder="https://hooks.slack.com/services/…" /></label>
+      <p className="hint">Posts to Slack when someone requests a song and when a setlist is posted. In Slack: Apps → Incoming Webhooks → Add to a channel, then paste the URL here.</p>
+      <div className="grp"><button className="pri" onClick={() => save(false)}>Save</button><button onClick={() => save(true)} disabled={!s.slack_webhook}>Save and send Slack test</button></div>
+    </div>
+  );
+}
+
+function Report() {
+  const y = new Date().getFullYear();
+  const [from, setFrom] = useState(`${y}-01-01`);
+  const [to, setTo] = useState(todayISO());
+  const [rows, setRows] = useState(null);
+  useEffect(() => { api(`/api/report?format=json&from=${from}&to=${to}`).then(setRows).catch(() => setRows([])); }, [from, to]);
+  return (
+    <div className="form">
+      <h2 className="brand" style={{ fontSize: 30 }}>CCLI usage report</h2>
+      <p className="mut">Songs used in setlists with a service date in this range. Use it for your CCLI reporting; download the CSV to keep a copy.</p>
+      <div className="row">
+        <label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label>To<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <a href={`/api/report?from=${from}&to=${to}`} style={{ alignSelf: 'end' }}><button className="pri" style={{ width: '100%' }}>Download CSV</button></a>
+      </div>
+      <table>
+        <thead><tr><th>Song</th><th>CCLI #</th><th>Times</th><th>Last used</th></tr></thead>
+        <tbody>
+          {(rows || []).map((r, i) => <tr key={i}><td>{r.title}<div className="mut small">{r.artist}</div></td><td>{r.ccli_number || <span className="mut">missing</span>}</td><td>{r.times}</td><td>{fmtDate(r.last_used)}</td></tr>)}
+          {rows && rows.length === 0 && <tr><td colSpan={4} className="mut">No songs used in this range yet.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
