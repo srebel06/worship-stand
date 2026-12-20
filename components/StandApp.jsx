@@ -51,6 +51,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const [online, setOnline] = useState(true);
   const [prefs, setPrefs] = useState({ fs: 18, two: true, nash: false, lyr: false, speed: 30, zoom: 1, stage: true });
   const [showPdf, setShowPdf] = useState(false);
+  const [focus, setFocus] = useState(false); // chart only: hides header, list and toolbar
   const [lead, setLead] = useState(false);
   const [follow, setFollow] = useState(false);
   const [liveInfo, setLiveInfo] = useState(null);
@@ -60,7 +61,9 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const say = useCallback((m) => { setToast(m); clearTimeout(say.t); say.t = setTimeout(() => setToast(''), 2200); }, []);
 
   useEffect(() => {
-    setPrefs((p) => ({ ...p, ...loadPrefs() }));
+    const saved = loadPrefs();
+    const w = window.innerWidth;
+    setPrefs((p) => ({ ...p, fs: w < 1100 ? 16 : w > 1600 ? 20 : 18, ...saved }));
     try { setUseMine(JSON.parse(localStorage.getItem('ws-mine') || '{}')); } catch {}
   }, []);
   useEffect(() => { try { localStorage.setItem('ws-mine', JSON.stringify(useMine)); } catch {} }, [useMine]);
@@ -154,6 +157,15 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [scrolling, prefs.speed]);
+
+  useEffect(() => {
+    if (!focus) return;
+    const esc = (e) => { if (e.key === 'Escape') setFocus(false); };
+    const fs = () => { if (!document.fullscreenElement) setFocus(false); };
+    addEventListener('keydown', esc); document.addEventListener('fullscreenchange', fs);
+    return () => { removeEventListener('keydown', esc); document.removeEventListener('fullscreenchange', fs); };
+  }, [focus]);
+  const exitFocus = () => { setFocus(false); try { if (document.fullscreenElement) document.exitFullscreen(); } catch {} };
 
   // ---------- page-turner pedals / keyboard ----------
   useEffect(() => {
@@ -273,7 +285,8 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const song = current ? songCache[current.id] : null;
 
   return (
-    <div className="app">
+    <div className={'app' + (focus ? ' focus' : '')}>
+      {focus && <button className="exitFocus" onClick={exitFocus} aria-label="Exit focus mode">✕ Exit</button>}
       <div className="top">
         <div className="brand">Worship <span>stand</span></div>
         <div className="tabs">
@@ -355,7 +368,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                 onSaveOffline={saveOffline} onDeleted={() => { setSetData(null); loadSets(); }} onSaved={loadSets} />
             ) : current && song ? (
               <>
-                <Toolbar current={current} song={song} prefs={prefs} setPrefs={setPrefs} scrolling={scrolling} setScrolling={setScrolling} showPdf={showPdf} setShowPdf={setShowPdf}
+                <Toolbar current={current} song={song} prefs={prefs} setPrefs={setPrefs} scrolling={scrolling} setScrolling={setScrolling} showPdf={showPdf} setShowPdf={setShowPdf} onFocus={() => { setFocus(true); try { document.documentElement.requestFullscreen?.().catch(() => {}); } catch {} }}
                   onKeyCapo={changeKeyCapo}
                   onBack={() => { if (!current.inSet) setSongId(null); else if (leader) setSetMode('edit'); else setSetData(null); }}
                   extra={current.inSet ? (current.mineId && (
@@ -414,13 +427,13 @@ function Welcome({ tab, leader }) {
   );
 }
 
-function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKeyCapo, onBack, extra, showPdf, setShowPdf }) {
+function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKeyCapo, onBack, extra, showPdf, setShowPdf, onFocus }) {
   const p = (patch) => setPrefs((x) => ({ ...x, ...patch }));
   const isPdf = song.kind === 'pdf' || showPdf;
-  const full = () => { try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch {} };
+  const [more, setMore] = useState(false);
   return (
     <div className="bar">
-      <button className="back" onClick={onBack}>‹ Back</button>
+      <button className="back" onClick={onBack} aria-label="Back">‹</button>
       <div className="grp">
         <label htmlFor="keySel">Key</label>
         <button aria-label="Down a half step" onClick={() => onKeyCapo({ key: transposeKey(current.key, -1) })}>−</button>
@@ -432,26 +445,29 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
       <div className="grp">
         <label htmlFor="capoSel">Capo</label>
         <select id="capoSel" value={current.capo} onChange={(e) => onKeyCapo({ capo: Number(e.target.value) })}>
-          {Array.from({ length: 10 }, (_, i) => <option key={i} value={i}>{i === 0 ? 'None' : i}</option>)}
+          {Array.from({ length: 10 }, (_, i) => <option key={i} value={i}>{i === 0 ? '0' : i}</option>)}
         </select>
       </div>
-      <button className={prefs.nash ? 'on' : ''} onClick={() => p({ nash: !prefs.nash })}>1-4-5</button>
-      {!isPdf && <button className={prefs.lyr ? 'on' : ''} onClick={() => p({ lyr: !prefs.lyr })}>Lyrics only</button>}
-      <div className="grp">
-        <button aria-label="Smaller" onClick={() => isPdf ? p({ zoom: Math.max(0.6, +(prefs.zoom - 0.1).toFixed(1)) }) : p({ fs: Math.max(14, prefs.fs - 2) })}>A−</button>
-        <button aria-label="Bigger" onClick={() => isPdf ? p({ zoom: Math.min(2, +(prefs.zoom + 0.1).toFixed(1)) }) : p({ fs: Math.min(44, prefs.fs + 2) })}>A+</button>
+      <button className="iconBtn" onClick={onFocus} aria-label="Focus mode — chart only" title="Focus mode">⛶</button>
+      <button className={'moreBtn' + (more ? ' on' : '')} onClick={() => setMore(!more)} aria-expanded={more}>{more ? 'Less' : 'More'}</button>
+      <div className={'more' + (more ? ' open' : '')}>
+        <button className={prefs.nash ? 'on' : ''} onClick={() => p({ nash: !prefs.nash })}>1-4-5</button>
+        {!isPdf && <button className={prefs.lyr ? 'on' : ''} onClick={() => p({ lyr: !prefs.lyr })}>Lyrics only</button>}
+        <div className="grp">
+          <button aria-label="Smaller" onClick={() => isPdf ? p({ zoom: Math.max(0.6, +(prefs.zoom - 0.1).toFixed(1)) }) : p({ fs: Math.max(12, prefs.fs - 2) })}>A−</button>
+          <button aria-label="Bigger" onClick={() => isPdf ? p({ zoom: Math.min(2, +(prefs.zoom + 0.1).toFixed(1)) }) : p({ fs: Math.min(44, prefs.fs + 2) })}>A+</button>
+        </div>
+        {!isPdf && <button className={prefs.two ? 'on' : ''} onClick={() => p({ two: !prefs.two })} title="Flow into as many columns as fit">Columns</button>}
+        {isPdf && song.kind === 'pdf' && <button className={prefs.orig ? 'on' : ''} onClick={() => p({ orig: !prefs.orig })}>Original</button>}
+        <div className="grp">
+          <button className={scrolling ? 'on' : ''} onClick={() => setScrolling(!scrolling)}>{scrolling ? 'Stop' : 'Scroll'}</button>
+          <input type="range" min="5" max="120" value={prefs.speed} onChange={(e) => p({ speed: +e.target.value })} aria-label="Scroll speed" className="speed" />
+        </div>
+        {song.kind === 'chart' && song.pdf_key && <button className={showPdf ? 'on' : ''} onClick={() => setShowPdf(!showPdf)}>Original PDF</button>}
+        <button className={prefs.stage ? 'on' : ''} onClick={() => p({ stage: !prefs.stage })} title="Dark stage view">Stage</button>
+        <button onClick={() => window.print()}>Print / PDF</button>
+        {extra}
       </div>
-      {!isPdf && <button className={prefs.two ? 'on' : ''} onClick={() => p({ two: !prefs.two })}>2 columns</button>}
-      {isPdf && <button className={prefs.orig ? 'on' : ''} onClick={() => p({ orig: !prefs.orig })}>Original</button>}
-      <div className="grp">
-        <button className={scrolling ? 'on' : ''} onClick={() => setScrolling(!scrolling)}>{scrolling ? 'Stop' : 'Scroll'}</button>
-        <input type="range" min="5" max="120" value={prefs.speed} onChange={(e) => p({ speed: +e.target.value })} aria-label="Scroll speed" style={{ width: 90, minHeight: 'auto', padding: 0 }} />
-      </div>
-      {song.kind === 'chart' && song.pdf_key && <button className={showPdf ? 'on' : ''} onClick={() => setShowPdf(!showPdf)}>Original PDF</button>}
-      <button className={prefs.stage ? 'on' : ''} onClick={() => p({ stage: !prefs.stage })} title="Dark stage view">Stage</button>
-      <button onClick={full} aria-label="Full screen">⛶</button>
-      <button onClick={() => window.print()}>Print / PDF</button>
-      {extra}
     </div>
   );
 }
@@ -683,13 +699,13 @@ function Team({ say, me }) {
         <label>Role<select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="musician">Musician</option><option value="leader">Leader</option><option value="admin">Admin</option></select></label>
         <button className="pri" style={{ alignSelf: 'end' }}>Add</button>
       </form>
-      <table>
+      <table className="stack">
         <thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.email}>
-              <td>{r.name}</td><td>{r.email}</td>
-              <td><select value={r.role} disabled={r.email === me.email} onChange={async (e) => { await api('/api/members', { method: 'POST', body: { ...r, role: e.target.value } }).catch((x) => say(x.message)); load(); }}><option value="musician">Musician</option><option value="leader">Leader</option><option value="admin">Admin</option></select></td>
+              <td data-l="Name">{r.name}</td><td data-l="Email">{r.email}</td>
+              <td data-l="Role"><select value={r.role} disabled={r.email === me.email} onChange={async (e) => { await api('/api/members', { method: 'POST', body: { ...r, role: e.target.value } }).catch((x) => say(x.message)); load(); }}><option value="musician">Musician</option><option value="leader">Leader</option><option value="admin">Admin</option></select></td>
               <td>{r.email !== me.email && <button onClick={async () => { await api('/api/members', { method: 'DELETE', body: { email: r.email } }).catch((x) => say(x.message)); load(); }}>Remove</button>}</td>
             </tr>
           ))}

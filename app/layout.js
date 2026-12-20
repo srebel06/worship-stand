@@ -5,7 +5,7 @@ export const metadata = {
   description: 'Chord charts, PDFs and setlists for the worship team',
   appleWebApp: { capable: true, title: 'Worship Stand', statusBarStyle: 'default' },
 };
-export const viewport = { width: 'device-width', initialScale: 1, themeColor: '#0f1217' };
+export const viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#0f1217' };
 
 export default function RootLayout({ children }) {
   return (
