@@ -1,10 +1,10 @@
 import { guarded, json } from '@/lib/guard';
-import { sql } from '@/lib/db';
 import { getFile } from '@/lib/s3';
+import { loadVisibleSong } from '@/lib/songAccess';
 
-export const GET = guarded(async (req, { params }) => {
+export const GET = guarded(async (req, { params }, me) => {
   const { id } = await params;
-  const [row] = await sql`select pdf_key, pdf_name from songs where id = ${id}`;
+  const row = await loadVisibleSong(id, me);
   if (!row?.pdf_key) return json({ error: 'No PDF' }, 404);
   const obj = await getFile(row.pdf_key);
   return new Response(obj.Body.transformToWebStream(), {

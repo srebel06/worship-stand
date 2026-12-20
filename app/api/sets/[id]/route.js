@@ -19,8 +19,10 @@ export const PUT = guarded(async (req, { params }, me) => {
   await sql`update sets set name=${b.name || 'Untitled set'}, service_date=${b.service_date || null}, notes=${b.notes || null}, published=${!!b.published}, updated_at=now() where id=${id}`;
   if (Array.isArray(b.items)) {
     await sql`delete from set_items where set_id = ${id}`;
-    for (let i = 0; i < b.items.length; i++) {
-      const it = b.items[i];
+    const shared = new Set((await sql`select id from songs where scope = 'shared'`).map((r) => r.id));
+    const items = b.items.filter((it) => shared.has(it.song_id)); // personal songs never go in team sets
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
       await sql`insert into set_items (set_id, song_id, position, key, capo, notes) values (${id}, ${it.song_id}, ${i}, ${it.key || null}, ${Number(it.capo) || 0}, ${it.notes || null})`;
     }
   }

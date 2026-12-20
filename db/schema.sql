@@ -9,3 +9,9 @@ create index on set_items(set_id, position);
 create table live_state (id int primary key default 1 check (id=1), set_id uuid, song_id uuid, position int, key text, capo int, leader text, updated_at timestamptz default now());
 create table settings (id int primary key default 1 check (id=1), church_name text, ccli_license text, live_enabled boolean not null default false, slack_webhook text);
 insert into settings (id, live_enabled) values (1, false);
+-- Personal libraries
+alter table songs add column scope text not null default 'shared' check (scope in ('shared','personal'));
+alter table songs add column owner_email text;
+alter table songs add column linked_song_id uuid references songs(id) on delete set null;
+create index on songs(owner_email) where scope = 'personal';
+create index on songs(linked_song_id);

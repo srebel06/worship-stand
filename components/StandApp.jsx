@@ -44,6 +44,8 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const [override, setOverride] = useState({}); // songId -> {key, capo} outside of sets
   const [draft, setDraft] = useState(null);
   const [q, setQ] = useState('');
+  const [libScope, setLibScope] = useState('team'); // 'team' | 'mine'
+  const [useMine, setUseMine] = useState({}); // team songId -> true/false: show my version in sets
   const [toast, setToast] = useState('');
   const [online, setOnline] = useState(true);
   const [prefs, setPrefs] = useState({ fs: 22, two: false, nash: false, lyr: false, speed: 30, zoom: 1 });
@@ -55,7 +57,11 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
 
   const say = useCallback((m) => { setToast(m); clearTimeout(say.t); say.t = setTimeout(() => setToast(''), 2200); }, []);
 
-  useEffect(() => { setPrefs((p) => ({ ...p, ...loadPrefs() })); }, []);
+  useEffect(() => {
+    setPrefs((p) => ({ ...p, ...loadPrefs() }));
+    try { setUseMine(JSON.parse(localStorage.getItem('ws-mine') || '{}')); } catch {}
+  }, []);
+  useEffect(() => { try { localStorage.setItem('ws-mine', JSON.stringify(useMine)); } catch {} }, [useMine]);
   useEffect(() => { try { localStorage.setItem('ws-prefs', JSON.stringify(prefs)); } catch {} }, [prefs]);
 
   // Offline support: register the service worker and track connection.
@@ -90,7 +96,9 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
     if (tab === 'sets' && setData && setMode === 'play') {
       const it = setData.items[idx];
       if (!it) return null;
-      return { id: it.song_id, key: it.key || it.song_key, capo: it.capo || 0, inSet: true };
+      const mine = songs.find((s) => s.scope === 'personal' && s.linked_song_id === it.song_id);
+      const showMine = mine && useMine[it.song_id] !== false;
+      return { id: showMine ? mine.id : it.song_id, teamId: it.song_id, mineId: mine?.id, key: it.key || it.song_key, capo: it.capo || 0, inSet: true };
     }
     if ((tab === 'library' || tab === 'new') && songId) {
       const base = songs.find((s) => s.id === songId);
@@ -98,7 +106,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
       return { id: songId, key: o.key || base?.key || 'G', capo: o.capo || 0, inSet: false };
     }
     return null;
-  }, [tab, setData, setMode, idx, songId, songs, override]);
+  }, [tab, setData, setMode, idx, songId, songs, override, useMine]);
 
   useEffect(() => { if (current?.id) getSong(current.id).catch((e) => say(e.message)); }, [current?.id]); // eslint-disable-line
   useEffect(() => { if (paneRef.current) paneRef.current.scrollTop = 0; setScrolling(false); }, [current?.id, idx]);
@@ -188,8 +196,11 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
     try {
       await fetch('/'); await fetch('/api/songs'); await fetch('/api/sets'); await fetch('/api/sets/' + setData.id);
       for (const it of setData.items) {
-        const s = await getSong(it.song_id, true);
-        if (s.kind === 'pdf') await fetch(`/api/songs/${s.id}/pdf`);
+        const ids = [it.song_id, ...songs.filter((x) => x.scope === 'personal' && x.linked_song_id === it.song_id).map((x) => x.id)];
+        for (const id of ids) {
+          const s = await getSong(id, true);
+          if (s.kind === 'pdf') await fetch(`/api/songs/${s.id}/pdf`);
+        }
       }
       await fetch('/pdf.worker.min.mjs'); await import('pdfjs-dist');
       say(`Saved ${setData.items.length} songs — this set will open without internet`);
@@ -197,9 +208,26 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   };
 
   // ---------- song editor ----------
-  const newSong = (asRequest) => {
-    setDraft({ title: '', artist: '', key: 'G', bpm: '', time_sig: '4/4', kind: 'chart', body: 'Verse 1:\n', ccli_number: '', copyright: '', reference_url: '', request_note: '', status: asRequest ? 'requested' : 'library' });
-    setTab(asRequest ? 'new' : 'library');
+  const newSong = (mode) => { // 'team' | 'request' | 'mine'
+    setDraft({ title: '', artist: '', key: 'G', bpm: '', time_sig: '4/4', kind: 'chart', body: 'Verse 1:\n', ccli_number: '', copyright: '', reference_url: '', request_note: '',
+      status: mode === 'request' ? 'requested' : 'library', scope: mode === 'mine' ? 'personal' : 'shared' });
+    setTab(mode === 'request' ? 'new' : 'library');
+  };
+  const copyToMine = async (src) => {
+    try {
+      const r = await api('/api/songs', { method: 'POST', body: { ...src, id: undefined, scope: 'personal', linked_song_id: src.id } });
+      await loadSongs();
+      setLibScope('mine'); setSongId(r.id);
+      say('Copied to My library — edit it any way you like. In sets you’ll see your version.');
+    } catch (e) { say(e.message); }
+  };
+  const shareWithTeam = async (id) => {
+    try {
+      const r = await api('/api/songs/' + id, { method: 'PUT', body: { share: true } });
+      await loadSongs();
+      setSongCache((c) => { const n = { ...c }; delete n[id]; return n; });
+      say(r.status === 'library' ? 'Added to the team library' : 'Sent to New songs for the leaders to review');
+    } catch (e) { say(e.message); }
   };
   const editSong = async (id) => { const s = await getSong(id, true); setDraft({ ...s }); };
   const saveSong = async () => {
@@ -231,10 +259,11 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   };
 
   // ---------- lists ----------
-  const library = songs.filter((s) => s.status === 'library');
-  const requests = songs.filter((s) => s.status === 'requested');
+  const library = songs.filter((s) => s.scope === 'shared' && s.status === 'library');
+  const mySongs = songs.filter((s) => s.scope === 'personal');
+  const requests = songs.filter((s) => s.scope === 'shared' && s.status === 'requested');
   const ql = q.toLowerCase();
-  const filtered = (tab === 'new' ? requests : library).filter((s) => !ql || `${s.title} ${s.artist || ''} ${s.ccli_number || ''}`.toLowerCase().includes(ql));
+  const filtered = (tab === 'new' ? requests : libScope === 'mine' ? mySongs : library).filter((s) => !ql || `${s.title} ${s.artist || ''} ${s.ccli_number || ''}`.toLowerCase().includes(ql));
 
   const detailOpen = !!draft || (tab === 'sets' ? !!setData : (tab === 'library' || tab === 'new') ? !!songId : true);
   const listTab = ['library', 'new', 'sets'].includes(tab);
@@ -268,11 +297,18 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
       <div className={'body' + (detailOpen ? ' open' : '')} style={!listTab ? { gridTemplateColumns: '1fr' } : undefined}>
         {listTab && (
           <aside>
+            {tab === 'library' && (
+              <div className="seg-toggle" role="group" aria-label="Which library" style={{ padding: '12px 12px 0' }}>
+                <button style={{ flex: 1 }} className={libScope === 'team' ? 'on' : ''} onClick={() => { setLibScope('team'); setSongId(null); }}>Team</button>
+                <button style={{ flex: 1 }} className={libScope === 'mine' ? 'on' : ''} onClick={() => { setLibScope('mine'); setSongId(null); }}>Mine{mySongs.length > 0 && ` (${mySongs.length})`}</button>
+              </div>
+            )}
             {tab !== 'sets' ? (
               <div className="search">
                 <input placeholder="Search title, author or CCLI #" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search songs" />
-                {tab === 'library' && leader && <button className="pri" onClick={() => newSong(false)}>New</button>}
-                {tab === 'new' && <button className="pri" onClick={() => newSong(true)}>Request</button>}
+                {tab === 'library' && libScope === 'team' && leader && <button className="pri" onClick={() => newSong('team')}>New</button>}
+                {tab === 'library' && libScope === 'mine' && <button className="pri" onClick={() => newSong('mine')}>New</button>}
+                {tab === 'new' && <button className="pri" onClick={() => newSong('request')}>Request</button>}
               </div>
             ) : (
               <div className="search">
@@ -286,13 +322,15 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                 <button key={s.id} className={'item' + (s.id === songId && !draft ? ' sel' : '')} onClick={() => { setSongId(s.id); setDraft(null); }}>
                   <span>
                     <span className="t">{s.title}{s.kind === 'pdf' && <span className="tag">PDF</span>}</span>
-                    <span className="s">{tab === 'new' ? `Requested by ${s.requested_by || 'team'}` : s.artist || ''}</span>
+                    <span className="s">{tab === 'new' ? `Requested by ${s.requested_by || 'team'}` : s.linked_song_id ? 'My version of a team song' : s.artist || ''}</span>
                   </span>
                   <span className="k">{s.key}</span>
                 </button>
               ))}
               {tab !== 'sets' && filtered.length === 0 && (
-                <p className="mut" style={{ padding: 16 }}>{tab === 'new' ? 'No song requests right now. Anyone on the team can tap Request to suggest one.' : leader ? 'No songs yet. Tap New to add a chart or upload a PDF.' : 'No songs yet.'}</p>
+                <p className="mut" style={{ padding: 16 }}>{tab === 'new' ? 'No song requests right now. Anyone on the team can tap Request to suggest one.'
+                  : libScope === 'mine' ? 'Your own charts live here and only you can see them. Tap New, or open a team song and tap Make my copy.'
+                  : leader ? 'No songs yet. Tap New to add a chart or upload a PDF.' : 'No songs yet.'}</p>
               )}
               {tab === 'sets' && sets.filter((s) => leader || s.published).map((s) => (
                 <button key={s.id} className={'item' + (setData?.id === s.id ? ' sel' : '')} onClick={() => openSet(s.id, leader ? 'edit' : 'play')}>
@@ -305,7 +343,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
 
         <main className="detail">
           {draft ? (
-            <SongEditor draft={draft} setDraft={setDraft} onSave={saveSong} onCancel={() => setDraft(null)} onDelete={leader && draft.id ? () => deleteSong(draft.id) : null} say={say} leader={leader} />
+            <SongEditor draft={draft} setDraft={setDraft} onSave={saveSong} onCancel={() => setDraft(null)} onDelete={draft.id && (leader || draft.scope === 'personal') ? () => deleteSong(draft.id) : null} say={say} leader={leader} />
           ) : tab === 'team' ? <Team say={say} me={me} />
             : tab === 'settings' ? <Settings say={say} onSaved={setSettings} />
             : tab === 'report' ? <Report />
@@ -318,9 +356,15 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                 <Toolbar current={current} song={song} prefs={prefs} setPrefs={setPrefs} scrolling={scrolling} setScrolling={setScrolling}
                   onKeyCapo={changeKeyCapo}
                   onBack={() => { if (!current.inSet) setSongId(null); else if (leader) setSetMode('edit'); else setSetData(null); }}
-                  extra={!current.inSet && (
+                  extra={current.inSet ? (current.mineId && (
+                    <button className={current.id === current.mineId ? 'on' : ''} onClick={() => setUseMine((m) => ({ ...m, [current.teamId]: current.id !== current.mineId }))}>
+                      {current.id === current.mineId ? 'My version' : 'Team version'}
+                    </button>
+                  )) : (
                     <>
-                      {(leader || (song.status === 'requested' && song.created_by === me.email)) && <button onClick={() => editSong(song.id)}>Edit</button>}
+                      {(song.scope === 'personal' || leader || (song.status === 'requested' && song.created_by === me.email)) && <button onClick={() => editSong(song.id)}>Edit</button>}
+                      {song.scope === 'shared' && song.status === 'library' && <button onClick={() => copyToMine(song)}>Make my copy</button>}
+                      {song.scope === 'personal' && !song.linked_song_id && <button onClick={() => shareWithTeam(song.id)}>Share with team</button>}
                     </>
                   )} />
                 <div className="scrollpane" ref={paneRef}>
@@ -484,12 +528,13 @@ function SongEditor({ draft, setDraft, onSave, onCancel, onDelete, say, leader }
     <>
       <div className="bar">
         <button className="back" onClick={onCancel}>‹ Back</button>
-        <strong style={{ marginRight: 'auto' }}>{draft.id ? 'Edit song' : isRequest ? 'Request a song' : 'New song'}</strong>
+        <strong style={{ marginRight: 'auto' }}>{draft.id ? 'Edit song' : isRequest ? 'Request a song' : draft.scope === 'personal' ? 'New song in My library' : 'New song'}</strong>
         <button onClick={onCancel}>Cancel</button>
         {onDelete && <button onClick={onDelete}>Delete</button>}
         <button className="pri" onClick={onSave} disabled={uploading}>{isRequest && !draft.id ? 'Send request' : 'Save'}</button>
       </div>
       <div className="form">
+        {draft.scope === 'personal' && <p className="hint">Only you can see songs in My library.{draft.linked_song_id ? ' This is your version of a team song — when it comes up in a set, you’ll see yours (tap Team version to switch).' : ''}</p>}
         {isRequest && !leader && <p className="hint">Your request goes to the New songs list for the leaders to review. A title and a link is enough; a chart or PDF helps.</p>}
         <div className="row">
           <label>Title<input value={draft.title || ''} onChange={f('title')} /></label>
