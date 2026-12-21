@@ -20,3 +20,8 @@ create index on songs(linked_song_id);
 alter table songs add column spotify_url text;
 alter table songs add column apple_url text;
 alter table songs add column youtube_url text;
+
+-- Tags and default capo
+alter table songs add column tags text[] not null default '{}';
+alter table songs add column capo int not null default 0;
+create index songs_tags_idx on songs using gin (tags);

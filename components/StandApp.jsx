@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PdfChart from './PdfChart';
 import { pdfToChart } from '@/lib/pdfToChart';
-import { splitPdf, slicePdf, readTextChart } from '@/lib/bulkImport';
+import { splitPdf, slicePdf, readTextChart, normTitle } from '@/lib/bulkImport';
 import { searchUrls, embedFor } from '@/lib/links';
 import { guitarVoicings, pianoNotes, chordsInBody } from '@/lib/chords';
+import { ALL_TAGS, suggestTags } from '@/lib/tags';
 import {
   ALL_KEYS, parseChart, transposeChord, transposeKey, semisBetween, shapeKey,
   readDirectives, chordsOverLyricsToInline,
@@ -49,6 +50,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const [draft, setDraft] = useState(null);
   const [q, setQ] = useState('');
   const [libScope, setLibScope] = useState('team'); // 'team' | 'mine'
+  const [tagFilter, setTagFilter] = useState(''); // sermon theme filter for the library
   const [useMine, setUseMine] = useState({}); // team songId -> true/false: show my version in sets
   const [toast, setToast] = useState('');
   const [online, setOnline] = useState(true);
@@ -111,7 +113,8 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
     if ((tab === 'library' || tab === 'new') && songId) {
       const base = songs.find((s) => s.id === songId);
       const o = override[songId] || {};
-      return { id: songId, key: o.key || base?.key || 'G', capo: o.capo || 0, inSet: false };
+      const capo = o.capo ?? (base?.capo || 0);
+      return { id: songId, key: o.key || transposeKey(base?.key || 'G', base?.capo || 0), capo, inSet: false };
     }
     return null;
   }, [tab, setData, setMode, idx, songId, songs, override, useMine]);
@@ -227,7 +230,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   // ---------- song editor ----------
   const newSong = (mode) => { // 'team' | 'request' | 'mine'
     setDraft({ title: '', artist: '', key: 'G', bpm: '', time_sig: '4/4', kind: 'chart', body: 'Verse 1:\n', ccli_number: '', copyright: '', reference_url: '', request_note: '',
-      status: mode === 'request' ? 'requested' : 'library', scope: mode === 'mine' ? 'personal' : 'shared' });
+      status: mode === 'request' ? 'requested' : 'library', scope: mode === 'mine' ? 'personal' : 'shared', tags: [], capo: 0 });
     setTab(mode === 'request' ? 'new' : 'library');
   };
   const copyToMine = async (src) => {
@@ -241,7 +244,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const updateTeamVersion = async (mine) => {
     try {
       const team = await getSong(mine.linked_song_id, true);
-      const pick = ({ title, artist, key, bpm, time_sig, kind, body, pdf_key, pdf_name, ccli_number, copyright, spotify_url, apple_url, youtube_url }) => ({ title, artist, key, bpm, time_sig, kind, body, pdf_key, pdf_name, ccli_number, copyright, spotify_url, apple_url, youtube_url });
+      const pick = ({ title, artist, key, bpm, time_sig, kind, body, pdf_key, pdf_name, ccli_number, copyright, spotify_url, apple_url, youtube_url, tags, capo }) => ({ title, artist, key, bpm, time_sig, kind, body, pdf_key, pdf_name, ccli_number, copyright, spotify_url, apple_url, youtube_url, tags, capo });
       await api('/api/songs/' + team.id, { method: 'PUT', body: { ...team, ...pick(mine), status: team.status } });
       setSongCache((c) => { const n = { ...c }; delete n[team.id]; return n; });
       await loadSongs();
@@ -260,6 +263,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const editSong = async (id) => { const s = await getSong(id, true); setDraft({ ...s }); };
   const saveSong = async () => {
     try {
+      if (!(draft.tags || []).length && draft.body) draft.tags = suggestTags(draft);
       if (draft.id) await api('/api/songs/' + draft.id, { method: 'PUT', body: draft });
       else {
         const r = await api('/api/songs', { method: 'POST', body: draft });
@@ -291,7 +295,9 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const mySongs = songs.filter((s) => s.scope === 'personal');
   const requests = songs.filter((s) => s.scope === 'shared' && s.status === 'requested');
   const ql = q.toLowerCase();
-  const filtered = (tab === 'new' ? requests : libScope === 'mine' ? mySongs : library).filter((s) => !ql || `${s.title} ${s.artist || ''} ${s.ccli_number || ''}`.toLowerCase().includes(ql));
+  const pool = tab === 'new' ? requests : libScope === 'mine' ? mySongs : library;
+  const tagCounts = useMemo(() => { const c = {}; pool.forEach((s) => (s.tags || []).forEach((t) => { c[t] = (c[t] || 0) + 1; })); return Object.entries(c).sort((a, b) => b[1] - a[1]); }, [pool]);
+  const filtered = pool.filter((s) => (!tagFilter || (s.tags || []).includes(tagFilter)) && (!ql || `${s.title} ${s.artist || ''} ${s.ccli_number || ''} ${(s.tags || []).join(' ')}`.toLowerCase().includes(ql)));
 
   const detailOpen = !!draft || (tab === 'sets' ? !!setData : (tab === 'library' || tab === 'new') ? !!songId : true);
   const listTab = ['library', 'new', 'sets'].includes(tab);
@@ -333,6 +339,12 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                 <button style={{ flex: 1 }} className={libScope === 'mine' ? 'on' : ''} onClick={() => { setLibScope('mine'); setSongId(null); }}>Mine{mySongs.length > 0 && ` (${mySongs.length})`}</button>
               </div>
             )}
+            {tab !== 'sets' && tagCounts.length > 0 && (
+              <div className="tagbar" role="group" aria-label="Filter by theme">
+                <button className={!tagFilter ? 'on' : ''} onClick={() => setTagFilter('')}>All themes</button>
+                {tagCounts.map(([t, n]) => <button key={t} className={tagFilter === t ? 'on' : ''} onClick={() => setTagFilter(tagFilter === t ? '' : t)}>{t} <span>{n}</span></button>)}
+              </div>
+            )}
             {tab !== 'sets' ? (
               <div className="search">
                 <input placeholder="Search title, author or CCLI #" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search songs" />
@@ -353,9 +365,9 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                 <button className={'item' + (s.id === songId && !draft ? ' sel' : '')} onClick={() => { setSongId(s.id); setDraft(null); }}>
                   <span>
                     <span className="t">{s.title}{s.kind === 'pdf' && <span className="tag">PDF</span>}</span>
-                    <span className="s">{tab === 'new' ? `Requested by ${s.requested_by || 'team'}` : s.linked_song_id ? 'My version of a team song' : s.artist || ''}</span>
+                    <span className="s">{tab === 'new' ? `Requested by ${s.requested_by || 'team'}` : s.linked_song_id ? 'My version of a team song' : s.artist || ''}{!s.has_body && !s.has_pdf && tab !== 'new' ? ' · chart missing' : ''}</span>
                   </span>
-                  <span className="k">{s.key}</span>
+                  <span className="k">{transposeKey(s.key, s.capo || 0)}{s.capo ? <small> c{s.capo}</small> : null}</span>
                 </button>
                 {tab === 'new' && leader && <button className="approve" title="Add to team library" aria-label={`Add ${s.title} to the team library`} onClick={() => setStatus(s.id, 'library')}>✓ Add</button>}
                 </div>
@@ -407,7 +419,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                       {song.reference_url?.startsWith('https://') && <a href={song.reference_url} target="_blank" rel="noreferrer">Listen / reference link</a>}
                     </div>
                   )}
-                  <SongView song={song} current={current} prefs={prefs} settings={settings} showPdf={showPdf}
+                  <SongView song={song} current={current} prefs={prefs} settings={settings} showPdf={showPdf} onTag={(t) => { setTab('library'); setLibScope('team'); setTagFilter(t); setSongId(null); }}
                     onChord={(name) => { setPrefs((x) => ({ ...x, chords: true })); setTimeout(() => document.getElementById('chord-' + name)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); }}
                     actions={!current.inSet && (
                       <SongActions song={song} songs={songs} me={me} leader={leader}
@@ -496,7 +508,7 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
   );
 }
 
-function SongView({ song, current, prefs, settings, showPdf, onChord, actions }) {
+function SongView({ song, current, prefs, settings, showPdf, onChord, actions, onTag }) {
   const shown = shapeKey(current.key, current.capo); // the key the player reads
   const semis = semisBetween(song.key, shown);
   return (
@@ -508,10 +520,11 @@ function SongView({ song, current, prefs, settings, showPdf, onChord, actions })
         {song.bpm && <span><b>{song.bpm}</b> bpm</span>}
         {song.time_sig && <span><b>{song.time_sig}</b></span>}
       </div>
+      {(song.tags || []).length > 0 && <div className="tags">{song.tags.map((t) => <button key={t} className="tagchip" onClick={() => onTag?.(t)} title={`All songs about ${t}`}>{t}</button>)}</div>}
       {actions}
       <Listen song={song} />
       {song.kind === 'pdf' || showPdf ? (
-        song.pdf_key ? <PdfChart url={`/api/songs/${song.id}/pdf`} semis={semis} displayKey={shown} nashville={prefs.nash} zoom={prefs.zoom} showOriginal={prefs.orig} /> : <p className="hint">No PDF uploaded yet.</p>
+        song.pdf_key ? <PdfChart url={`/api/songs/${song.id}/pdf`} semis={semis} displayKey={shown} nashville={prefs.nash} zoom={prefs.zoom} showOriginal={prefs.orig} /> : <p className="hint">This song’s chart hasn’t been added yet. A leader can tap <b>Edit</b> to paste the chart or upload its PDF, or drop the PDF into <b>Import</b>.</p>
       ) : (
         <ChartBody body={song.body} semis={semis} keyName={shown} prefs={prefs} onChord={onChord} />
       )}
@@ -625,6 +638,22 @@ function SongEditor({ draft, setDraft, onSave, onCancel, onDelete, say, leader }
           <label>Reference link (YouTube, Spotify)<input type="url" value={draft.reference_url || ''} onChange={f('reference_url')} placeholder="https://" /></label>
         </div>
         <div className="row">
+          <label>Usual capo<select value={draft.capo || 0} onChange={(e) => setDraft({ ...draft, capo: Number(e.target.value) })}>{Array.from({ length: 10 }, (_, i) => <option key={i} value={i}>{i ? 'Capo ' + i : 'No capo'}</option>)}</select></label>
+        </div>
+        <div className="tagedit">
+          <div className="grp" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <span className="mut small">Sermon themes {draft.tags?.length ? `(${draft.tags.length})` : ''}</span>
+            <button onClick={() => { const t = suggestTags(draft); setDraft({ ...draft, tags: [...new Set([...(draft.tags || []), ...t])].slice(0, 8) }); say(t.length ? 'Suggested: ' + t.join(', ') : 'No clear themes found — pick some below'); }}>Suggest from lyrics</button>
+          </div>
+          <div className="tags">
+            {[...new Set([...ALL_TAGS, ...(draft.tags || [])])].map((t) => {
+              const on = (draft.tags || []).includes(t);
+              return <button key={t} className={'tagchip' + (on ? ' on' : '')} aria-pressed={on} onClick={() => setDraft({ ...draft, tags: on ? draft.tags.filter((x) => x !== t) : [...(draft.tags || []), t] })}>{t}</button>;
+            })}
+          </div>
+          <input placeholder="Add your own theme and press Enter" onKeyDown={(e) => { if (e.key === 'Enter' && e.target.value.trim()) { e.preventDefault(); setDraft({ ...draft, tags: [...new Set([...(draft.tags || []), e.target.value.trim()])] }); e.target.value = ''; } }} />
+        </div>
+        <div className="row">
           <label>Spotify link<input type="url" value={draft.spotify_url || ''} onChange={f('spotify_url')} placeholder="https://open.spotify.com/track/…" /></label>
           <label>Apple Music link<input type="url" value={draft.apple_url || ''} onChange={f('apple_url')} placeholder="https://music.apple.com/…" /></label>
           <label>YouTube link<input type="url" value={draft.youtube_url || ''} onChange={f('youtube_url')} placeholder="https://www.youtube.com/watch?v=…" /></label>
@@ -703,12 +732,7 @@ function SetEditor({ setData, setSetData, songs, leader, say, onBack, onPlay, on
           ))}
           {items.length === 0 && <p className="hint">No songs yet.</p>}
         </div>
-        {leader && (
-          <select value="" aria-label="Add a song" onChange={(e) => { const s = songs.find((x) => x.id === e.target.value); if (s) upd({ items: [...items, { song_id: s.id, title: s.title, song_key: s.key, key: s.key, capo: 0, kind: s.kind }] }); }}>
-            <option value="">Add a song from the library…</option>
-            {songs.map((s) => <option key={s.id} value={s.id}>{s.title} ({s.key})</option>)}
-          </select>
-        )}
+        {leader && <AddToSet songs={songs} items={items} onAdd={(s) => upd({ items: [...items, { song_id: s.id, title: s.title, song_key: s.key, key: transposeKey(s.key, s.capo || 0), capo: s.capo || 0, kind: s.kind }] })} />}
       </div>
     </>
   );
@@ -824,7 +848,12 @@ function BulkImport({ say, existing, onDone }) {
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState('');
   const buffers = useRef({});
-  const have = useMemo(() => new Set(existing.map((s) => s.title.trim().toLowerCase())), [existing]);
+  // Match on the title with punctuation ignored. A matching song that has no chart yet gets filled in.
+  const byTitle = useMemo(() => { const m = new Map(); existing.forEach((s) => m.set(normTitle(s.title), s)); return m; }, [existing]);
+  const have = useMemo(() => ({ has: (t) => byTitle.has(normTitle(t)) }), [byTitle]);
+  const matchOf = (t) => byTitle.get(normTitle(t));
+  const modeOf = (r) => { const m = matchOf(r.title); if (!m) return 'new'; return !m.has_body && !m.has_pdf ? 'fill' : r.kind === 'pdf' || !m.has_pdf ? 'attach' : 'dupe'; };
+  const prep = (x) => { const mode = modeOf(x); return { ...x, include: mode !== 'dupe' }; };
   const addFiles = async (files) => {
     const list = [...files];
     for (const f of list) {
@@ -833,10 +862,10 @@ function BulkImport({ say, existing, onDone }) {
           setBusy(`Reading ${f.name}…`);
           const { songs, buffer } = await splitPdf(f, (m) => setBusy(`${f.name}: ${m}`));
           buffers.current[f.name] = buffer;
-          setRows((r) => [...r, ...songs.map((x) => ({ ...x, include: !have.has(x.title.trim().toLowerCase()) }))]);
+          setRows((r) => [...r, ...songs.map(prep)]);
         } else if (/\.(cho|chordpro|chopro|pro|crd|txt|onsong)$/i.test(f.name)) {
           const song = await readTextChart(f);
-          setRows((r) => [...r, { ...song, include: !have.has(song.title.trim().toLowerCase()) }]);
+          setRows((r) => [...r, prep(song)]);
         } else say(`Skipped ${f.name}: PDF or ChordPro/text files only`);
       } catch (e) { say(`Couldn’t read ${f.name}`); }
     }
@@ -859,7 +888,19 @@ function BulkImport({ say, existing, onDone }) {
             pdf = await api('/api/upload', { method: 'POST', body: fd });
           }
         }
-        await api('/api/songs', { method: 'POST', body: { title: r.title, artist: r.artist, key: r.key, ccli_number: r.ccli_number, copyright: r.copyright, bpm: r.bpm, time_sig: r.time_sig, kind: r.kind === 'chart' ? 'chart' : 'pdf', body: r.body, ...pdf, status: 'library' } });
+        const mode = modeOf(r);
+        const m = matchOf(r.title);
+        if (mode === 'fill' || mode === 'attach') {
+          // keep the existing song's title, key, capo and tags; add the chart and/or original PDF
+          const cur = await api('/api/songs/' + m.id);
+          const fillChart = mode === 'fill' && r.kind === 'chart' && r.body;
+          await api('/api/songs/' + m.id, { method: 'PUT', body: { ...cur, ...pdf,
+            kind: fillChart || cur.body ? 'chart' : 'pdf', body: fillChart ? r.body : cur.body,
+            artist: cur.artist || r.artist, ccli_number: cur.ccli_number || r.ccli_number, copyright: cur.copyright || r.copyright,
+            tags: cur.tags?.length ? cur.tags : r.tags, status: cur.status } });
+        } else {
+          await api('/api/songs', { method: 'POST', body: { title: r.title, artist: r.artist, key: r.key, capo: r.capo, tags: r.tags, ccli_number: r.ccli_number, copyright: r.copyright, bpm: r.bpm, time_sig: r.time_sig, kind: r.kind === 'chart' ? 'chart' : 'pdf', body: r.body, ...pdf, status: 'library' } });
+        }
         done++;
       } catch { failed++; }
     }
@@ -881,25 +922,26 @@ function BulkImport({ say, existing, onDone }) {
         <>
           <div className="grp" style={{ flexWrap: 'wrap' }}>
             <strong style={{ marginRight: 'auto' }}>{rows.length} songs found · {chosen.length} selected</strong>
-            <button onClick={() => setRows((r) => r.map((x) => ({ ...x, include: !have.has(x.title.trim().toLowerCase()) })))}>Skip ones already in library</button>
+            <button onClick={() => setRows((r) => r.map((x) => ({ ...x, include: modeOf(x) !== 'dupe' })))}>Skip complete duplicates</button>
             <button onClick={() => setRows([])}>Clear</button>
-            <button className="pri" disabled={!chosen.length || !!busy} onClick={run}>Add {chosen.length} to library</button>
+            <button className="pri" disabled={!chosen.length || !!busy} onClick={run}>Import {chosen.length}</button>
           </div>
           <table className="stack imp">
-            <thead><tr><th></th><th>Title</th><th>Key</th><th>Result</th><th>From</th></tr></thead>
+            <thead><tr><th></th><th>Title</th><th>Key</th><th>Result</th><th>Themes</th><th>From</th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} className={r.include ? '' : 'off'}>
                   <td data-l="Add"><input type="checkbox" checked={r.include} onChange={(e) => upd(r.id, { include: e.target.checked })} aria-label={`Add ${r.title}`} /></td>
-                  <td data-l="Title"><input value={r.title} onChange={(e) => upd(r.id, { title: e.target.value })} />{have.has(r.title.trim().toLowerCase()) && <span className="tag">Already in library</span>}</td>
+                  <td data-l="Title"><input value={r.title} onChange={(e) => upd(r.id, { title: e.target.value })} />{{ fill: <span className="tag fill">Fills in existing song</span>, attach: <span className="tag">Attaches PDF to existing song</span>, dupe: <span className="tag">Already in library</span> }[modeOf(r)]}</td>
                   <td data-l="Key"><select value={r.key} onChange={(e) => upd(r.id, { key: e.target.value })}>{ALL_KEYS.map((k) => <option key={k}>{k}</option>)}</select></td>
                   <td data-l="Result"><span className={'res ' + r.status}>{label[r.status]}</span>{r.chords ? <span className="mut small"> · {r.chords} chords{r.leadSheet ? ' · lead sheet' : ''}</span> : null}{[...(r.issues || []), ...(r.notes || [])].length > 0 && <div className="mut small">{[...(r.issues || []), ...(r.notes || [])].join(' · ')}</div>}</td>
+                  <td data-l="Themes" className="small">{(r.tags || []).join(', ') || <span className="mut">—</span>}</td>
                   <td data-l="From" className="mut small">{r.source}{r.pages ? ` · p${r.pages[0] + 1}${r.pages.length > 1 ? '–' + (r.pages[r.pages.length - 1] + 1) : ''}` : ''}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="mut small">“Check” means give the chart a quick look after importing. “Keep as PDF” songs had no readable chords (scanned pages) and are added as PDFs.</p>
+          <p className="mut small">Themes are suggested from the lyrics and can be changed on each song later. “Fills in existing song” adds the chart and original PDF to a song already in your library, keeping its key, capo and themes. “Check” means give the chart a quick look. “Keep as PDF” songs had no readable chords and are added as PDFs.</p>
         </>
       )}
     </div>
@@ -1075,5 +1117,32 @@ function PianoDiagram({ name }) {
       </svg>
       <div className="cpnote">{p.names.join(' · ')}{p.bassName ? ` · bass ${p.bassName}` : ''}</div>
     </>
+  );
+}
+
+// Add songs to a set, optionally narrowed to a sermon theme.
+function AddToSet({ songs, items, onAdd }) {
+  const [theme, setTheme] = useState('');
+  const counts = useMemo(() => { const c = {}; songs.forEach((s) => (s.tags || []).forEach((t) => { c[t] = (c[t] || 0) + 1; })); return Object.entries(c).sort((a, b) => a[0].localeCompare(b[0])); }, [songs]);
+  const inSet = new Set(items.map((i) => i.song_id));
+  const list = songs.filter((s) => !theme || (s.tags || []).includes(theme));
+  return (
+    <div className="addset">
+      <label>Sermon theme<select value={theme} onChange={(e) => setTheme(e.target.value)}>
+        <option value="">Any theme</option>
+        {counts.map(([t, n]) => <option key={t} value={t}>{t} ({n})</option>)}
+      </select></label>
+      {theme ? (
+        <div className="suggest">
+          <span className="mut small">{list.length} songs about {theme} — tap to add</span>
+          <div className="tags">{list.map((s) => <button key={s.id} className={'tagchip' + (inSet.has(s.id) ? ' on' : '')} onClick={() => !inSet.has(s.id) && onAdd(s)}>{inSet.has(s.id) ? '✓ ' : '+ '}{s.title}</button>)}</div>
+        </div>
+      ) : (
+        <select value="" aria-label="Add a song" onChange={(e) => { const s = songs.find((x) => x.id === e.target.value); if (s) onAdd(s); }}>
+          <option value="">Add a song from the library…</option>
+          {list.map((s) => <option key={s.id} value={s.id}>{s.title} ({transposeKey(s.key, s.capo || 0)}{s.capo ? `, capo ${s.capo}` : ''})</option>)}
+        </select>
+      )}
+    </div>
   );
 }

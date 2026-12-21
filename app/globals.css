@@ -56,7 +56,8 @@ aside .search { padding: 12px; display: flex; gap: 8px; }
 .item.sel { background: var(--bg); box-shadow: inset 3px 0 0 var(--red); }
 .item .t { font-weight: 600; display: block; }
 .item .s { color: var(--mut); font-size: 14px; display: block; }
-.k { margin-left: auto; font-weight: 700; color: var(--red); font-size: 15px; flex: none; }
+.k { margin-left: auto; font-weight: 700; color: var(--red); font-size: 15px; flex: none; text-align: right; }
+.k small { display: block; font-size: 11px; color: var(--mut); font-weight: 600; }
 .tag { font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: var(--card); color: var(--mut); margin-left: 6px; vertical-align: middle; }
 main.detail { display: flex; flex-direction: column; min-height: 0; }
 .bar { display: flex; gap: 8px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -166,6 +167,19 @@ th { font-size: 13px; color: var(--mut); font-weight: 600; }
   .stack td:empty { display: none; }
 }
 
+/* Tags */
+.tagbar { display: flex; gap: 6px; overflow-x: auto; padding: 10px 12px 0; scrollbar-width: none; }
+.tagbar::-webkit-scrollbar { display: none; }
+.tagbar button { flex: none; min-height: 34px; padding: 0 10px; font-size: 13px; border-radius: 17px; }
+.tagbar button span { opacity: .6; margin-left: 2px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.tagchip { min-height: 32px; padding: 0 10px; font-size: 13px; border-radius: 16px; font-weight: 600; background: var(--pan); border-color: transparent; color: var(--ink); white-space: normal; text-align: left; }
+.tagchip.on { background: var(--blue); color: var(--bg); }
+.stage .tagchip { background: #1c232b; color: #d7dde4; }
+.tagedit { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.addset { display: grid; gap: 10px; }
+.suggest { display: grid; gap: 6px; }
+
 /* Writers, library actions */
 .writers { font-size: 15px; color: var(--mut); margin-top: 4px; }
 .stage .writers { color: #c8ced6; }
@@ -224,6 +238,7 @@ aside .search button { flex: none; }
 .imp td { vertical-align: top; }
 .imp td input:not([type=checkbox]), .imp td select { min-height: 40px; }
 .imp tr.off { opacity: .5; }
+.tag.fill { background: #dff3e4; color: #15602b; }
 .res { font-weight: 700; font-size: 13px; padding: 2px 8px; border-radius: 6px; }
 .res.ok { background: #dff3e4; color: #15602b; } .res.check { background: #fff1cc; color: #7a5300; } .res.pdf, .res.scanned { background: var(--pan); color: var(--mut); }
 

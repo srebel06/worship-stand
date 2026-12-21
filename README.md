@@ -11,6 +11,7 @@ Shared chord charts, PDFs and setlists for the worship team. Next.js on Vercel, 
 - **Team and personal libraries**: the team library is shared; *Mine* is private to each person. "Make my copy" creates a personal version of a team song (your own PDF, capo chart or notes). When that song comes up in a set you see your version, with a button to switch to the team's. Personal songs can be shared with the team, which sends them to New songs.
 - **New songs**: anyone can request a song (chart, PDF or just a link). Leaders add it to the library or decline it.
 - **Import**: drop in one big PDF (or many PDFs / SongSelect ChordPro files). Songs are split out, converted, and listed for review; duplicates are unchecked; each song keeps its original PDF pages.
+- **Sermon themes**: each song carries theme tags (Redemption, Forgiveness, God's Love, The Cross, Easter, Christmas, Hope, Faithfulness…). Filter the library by theme, tap a tag on any song, and pick a theme when building a setlist. New and imported songs get themes suggested from their lyrics; leaders can change them.
 - **Listen**: Spotify, Apple Music and YouTube buttons on every song (search by title, or an exact saved link). With a saved link the song plays on its page.
 - **Setlists** with a key and capo for each song, drafts, and "Post to team".
 - **Lead / Follow** (off by default, turn on in Settings): a leader drives the set and everyone's screen follows.
