@@ -3,7 +3,7 @@ import './globals.css';
 export const metadata = {
   title: 'Worship Stand',
   description: 'Chord charts, PDFs and setlists for the worship team',
-  appleWebApp: { capable: true, title: 'Worship Stand', statusBarStyle: 'default' },
+  appleWebApp: { capable: true, title: 'Worship Stand', statusBarStyle: 'black-translucent' },
 };
 export const viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', themeColor: '#0f1217' };
 
