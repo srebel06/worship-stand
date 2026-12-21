@@ -5,6 +5,7 @@ import PdfChart from './PdfChart';
 import { pdfToChart } from '@/lib/pdfToChart';
 import { splitPdf, slicePdf, readTextChart } from '@/lib/bulkImport';
 import { searchUrls, embedFor } from '@/lib/links';
+import { guitarVoicings, pianoNotes, chordsInBody } from '@/lib/chords';
 import {
   ALL_KEYS, parseChart, transposeChord, transposeKey, semisBetween, shapeKey,
   readDirectives, chordsOverLyricsToInline,
@@ -51,7 +52,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const [useMine, setUseMine] = useState({}); // team songId -> true/false: show my version in sets
   const [toast, setToast] = useState('');
   const [online, setOnline] = useState(true);
-  const [prefs, setPrefs] = useState({ fs: 18, two: true, nash: false, lyr: false, speed: 30, zoom: 1, stage: true });
+  const [prefs, setPrefs] = useState({ fs: 18, two: true, nash: false, lyr: false, speed: 30, zoom: 1, stage: true, chords: false, inst: 'guitar', click: true });
   const [showPdf, setShowPdf] = useState(false);
   const [focus, setFocus] = useState(false); // chart only: hides header, list and toolbar
   const [lead, setLead] = useState(false);
@@ -237,6 +238,17 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
       say('Copied to My library — edit it any way you like. In sets you’ll see your version.');
     } catch (e) { say(e.message); }
   };
+  const updateTeamVersion = async (mine) => {
+    try {
+      const team = await getSong(mine.linked_song_id, true);
+      const pick = ({ title, artist, key, bpm, time_sig, kind, body, pdf_key, pdf_name, ccli_number, copyright, spotify_url, apple_url, youtube_url }) => ({ title, artist, key, bpm, time_sig, kind, body, pdf_key, pdf_name, ccli_number, copyright, spotify_url, apple_url, youtube_url });
+      await api('/api/songs/' + team.id, { method: 'PUT', body: { ...team, ...pick(mine), status: team.status } });
+      setSongCache((c) => { const n = { ...c }; delete n[team.id]; return n; });
+      await loadSongs();
+      say('Team version updated from your copy');
+    } catch (e) { say(e.message); }
+  };
+  const openSong = (id, scope) => { setLibScope(scope); setTab('library'); setSongId(id); };
   const shareWithTeam = async (id) => {
     try {
       const r = await api('/api/songs/' + id, { method: 'PUT', body: { share: true } });
@@ -332,25 +344,28 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
               <div className="search">
                 {leader ? <button className="pri" style={{ width: '100%' }} onClick={async () => {
                   try { const r = await api('/api/sets', { method: 'POST', body: { name: 'Sunday service', service_date: todayISO() } }); await loadSets(); openSet(r.id); } catch (e) { say(e.message); }
-                }}>New setlist</button> : <p className="mut small" style={{ margin: 0 }}>Setlists your leaders post show up here.</p>}
+                }}>New setlist</button> : <p className="mut small" style={{ margin: 0 }}>All of the team’s setlists. Leaders build them; open one to play it.</p>}
               </div>
             )}
             <div className="list">
               {tab !== 'sets' && filtered.map((s) => (
-                <button key={s.id} className={'item' + (s.id === songId && !draft ? ' sel' : '')} onClick={() => { setSongId(s.id); setDraft(null); }}>
+                <div className="itemwrap" key={s.id}>
+                <button className={'item' + (s.id === songId && !draft ? ' sel' : '')} onClick={() => { setSongId(s.id); setDraft(null); }}>
                   <span>
                     <span className="t">{s.title}{s.kind === 'pdf' && <span className="tag">PDF</span>}</span>
                     <span className="s">{tab === 'new' ? `Requested by ${s.requested_by || 'team'}` : s.linked_song_id ? 'My version of a team song' : s.artist || ''}</span>
                   </span>
                   <span className="k">{s.key}</span>
                 </button>
+                {tab === 'new' && leader && <button className="approve" title="Add to team library" aria-label={`Add ${s.title} to the team library`} onClick={() => setStatus(s.id, 'library')}>✓ Add</button>}
+                </div>
               ))}
               {tab !== 'sets' && filtered.length === 0 && (
                 <p className="mut" style={{ padding: 16 }}>{tab === 'new' ? 'No song requests right now. Anyone on the team can tap Request to suggest one.'
                   : libScope === 'mine' ? 'Your own charts live here and only you can see them. Tap New, or open a team song and tap Make my copy.'
                   : leader ? 'No songs yet. Tap New to add a chart or upload a PDF.' : 'No songs yet.'}</p>
               )}
-              {tab === 'sets' && sets.filter((s) => leader || s.published).map((s) => (
+              {tab === 'sets' && sets.map((s) => (
                 <button key={s.id} className={'item' + (setData?.id === s.id ? ' sel' : '')} onClick={() => openSet(s.id, leader ? 'edit' : 'play')}>
                   <span><span className="t">{s.name}{!s.published && <span className="tag">Draft</span>}</span><span className="s">{fmtDate(s.service_date)} · {s.songs} songs</span></span>
                 </button>
@@ -372,7 +387,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                 onSaveOffline={saveOffline} onDeleted={() => { setSetData(null); loadSets(); }} onSaved={loadSets} />
             ) : current && song ? (
               <>
-                <Toolbar current={current} song={song} prefs={prefs} setPrefs={setPrefs} scrolling={scrolling} setScrolling={setScrolling} showPdf={showPdf} setShowPdf={setShowPdf} onFocus={() => { setFocus(true); try { document.documentElement.requestFullscreen?.().catch(() => {}); } catch {} }}
+                <Toolbar current={current} song={song} prefs={prefs} setPrefs={setPrefs} scrolling={scrolling} setScrolling={setScrolling} showPdf={showPdf} setShowPdf={setShowPdf} metro={{ bpm: song?.bpm }} onFocus={() => { setFocus(true); try { document.documentElement.requestFullscreen?.().catch(() => {}); } catch {} }}
                   onKeyCapo={changeKeyCapo}
                   onBack={() => { if (!current.inSet) setSongId(null); else if (leader) setSetMode('edit'); else setSetData(null); }}
                   extra={current.inSet ? (current.mineId && (
@@ -382,8 +397,6 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                   )) : (
                     <>
                       {(song.scope === 'personal' || leader || (song.status === 'requested' && song.created_by === me.email)) && <button onClick={() => editSong(song.id)}>Edit</button>}
-                      {song.scope === 'shared' && song.status === 'library' && <button onClick={() => copyToMine(song)}>Make my copy</button>}
-                      {song.scope === 'personal' && !song.linked_song_id && <button onClick={() => shareWithTeam(song.id)}>Share with team</button>}
                     </>
                   )} />
                 <div className={'scrollpane' + (prefs.stage ? ' stage' : '')} ref={paneRef}>
@@ -392,10 +405,15 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                       <strong>Song request from {song.requested_by || 'the team'}</strong>
                       {song.request_note && <span>{song.request_note}</span>}
                       {song.reference_url?.startsWith('https://') && <a href={song.reference_url} target="_blank" rel="noreferrer">Listen / reference link</a>}
-                      {leader && <div className="grp"><button className="pri" onClick={() => setStatus(song.id, 'library')}>Add to library</button><button onClick={() => setStatus(song.id, 'declined')}>Decline</button></div>}
                     </div>
                   )}
-                  <SongView song={song} current={current} prefs={prefs} settings={settings} showPdf={showPdf} />
+                  <SongView song={song} current={current} prefs={prefs} settings={settings} showPdf={showPdf}
+                    onChord={(name) => { setPrefs((x) => ({ ...x, chords: true })); setTimeout(() => document.getElementById('chord-' + name)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); }}
+                    actions={!current.inSet && (
+                      <SongActions song={song} songs={songs} me={me} leader={leader}
+                        onCopy={() => copyToMine(song)} onShare={() => shareWithTeam(song.id)} onUpdateTeam={() => updateTeamVersion(song)}
+                        onOpen={openSong} onApprove={() => setStatus(song.id, 'library')} onDecline={() => setStatus(song.id, 'declined')} />
+                    )} />
                 </div>
                 {current.inSet && (
                   <div className="nav">
@@ -420,7 +438,7 @@ function Welcome({ tab, leader }) {
   if (tab === 'new') return (
     <div className="empty"><h2>New songs</h2>
       <p>This is the team’s list of songs to introduce. Anyone can tap <b>Request</b> to suggest a song: type the chart, upload a PDF, or just add a title and a YouTube link.</p>
-      {leader ? <p>Open a request and tap <b>Add to library</b> to bring it in, or <b>Decline</b>.</p> : <p>Your worship leaders review requests and add the ones the church will learn.</p>}
+      {leader ? <p>Tap <b>✓ Add</b> next to a request to put it straight into the team library, or open it to look it over first.</p> : <p>Your worship leaders review requests and add the ones the church will learn.</p>}
     </div>
   );
   if (tab === 'sets') return <div className="empty"><h2>Pick a setlist</h2><p>Open a set to see this week’s songs in order. Tap <b>Save offline</b> before service so it works without Wi-Fi.</p></div>;
@@ -431,7 +449,7 @@ function Welcome({ tab, leader }) {
   );
 }
 
-function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKeyCapo, onBack, extra, showPdf, setShowPdf, onFocus }) {
+function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKeyCapo, onBack, extra, showPdf, setShowPdf, onFocus, metro }) {
   const p = (patch) => setPrefs((x) => ({ ...x, ...patch }));
   const isPdf = song.kind === 'pdf' || showPdf;
   const [more, setMore] = useState(false);
@@ -452,6 +470,8 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
           {Array.from({ length: 10 }, (_, i) => <option key={i} value={i}>{i === 0 ? '0' : i}</option>)}
         </select>
       </div>
+      {song.kind === 'chart' && <button className={prefs.chords ? 'on' : ''} onClick={() => p({ chords: !prefs.chords })} title="Show how to play each chord">Chords</button>}
+      <Metronome key={song.id} bpm={metro?.bpm} timeSig={song.time_sig} click={prefs.click} setClick={(v) => p({ click: v })} />
       <button className="iconBtn" onClick={onFocus} aria-label="Focus mode — chart only" title="Focus mode">⛶</button>
       <button className={'moreBtn' + (more ? ' on' : '')} onClick={() => setMore(!more)} aria-expanded={more}>{more ? 'Less' : 'More'}</button>
       <div className={'more' + (more ? ' open' : '')}>
@@ -476,24 +496,27 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
   );
 }
 
-function SongView({ song, current, prefs, settings, showPdf }) {
+function SongView({ song, current, prefs, settings, showPdf, onChord, actions }) {
   const shown = shapeKey(current.key, current.capo); // the key the player reads
   const semis = semisBetween(song.key, shown);
   return (
     <>
-      <div className="songh"><h2>{song.title}</h2></div>
+      <div className="songh"><h2>{song.title}</h2>{song.artist && <div className="writers">{song.artist}</div>}</div>
       <div className="meta">
         <span>Key <b>{current.key}</b>{current.key !== song.key && ` (written in ${song.key})`}</span>
         {current.capo > 0 && <span className="capo">Capo {current.capo} · {shown} shapes</span>}
         {song.bpm && <span><b>{song.bpm}</b> bpm</span>}
         {song.time_sig && <span><b>{song.time_sig}</b></span>}
-        {song.artist && <span>{song.artist}</span>}
       </div>
+      {actions}
       <Listen song={song} />
       {song.kind === 'pdf' || showPdf ? (
         song.pdf_key ? <PdfChart url={`/api/songs/${song.id}/pdf`} semis={semis} displayKey={shown} nashville={prefs.nash} zoom={prefs.zoom} showOriginal={prefs.orig} /> : <p className="hint">No PDF uploaded yet.</p>
       ) : (
-        <ChartBody body={song.body} semis={semis} keyName={shown} prefs={prefs} />
+        <ChartBody body={song.body} semis={semis} keyName={shown} prefs={prefs} onChord={onChord} />
+      )}
+      {prefs.chords && song.kind === 'chart' && !showPdf && (
+        <ChordPanel names={chordsInBody(song.body, (c) => transposeChord(c, semis, shown, false))} capo={current.capo} />
       )}
       {(song.ccli_number || song.copyright) && (
         <div className="ccli">
@@ -505,7 +528,7 @@ function SongView({ song, current, prefs, settings, showPdf }) {
   );
 }
 
-function ChartBody({ body, semis, keyName, prefs }) {
+function ChartBody({ body, semis, keyName, prefs, onChord }) {
   const sections = useMemo(() => parseChart(body), [body]);
   return (
     <div className={'sheet' + (prefs.two ? ' two' : '') + (prefs.lyr ? ' lyr' : '')} style={{ '--fs': prefs.fs + 'px' }}>
@@ -516,14 +539,14 @@ function ChartBody({ body, semis, keyName, prefs }) {
             : l.note !== undefined ? <div className="ln note" key={j}>{l.note}</div>
             : l.bars ? (
               <div className="ln barline chordonly" key={j}>
-                {l.bars.map((b, k) => b.chord ? <span className="c" key={k}>{transposeChord(b.chord, semis, keyName, prefs.nash)}</span> : <span className="bm" key={k}>{b.mark}</span>)}
+                {l.bars.map((b, k) => b.chord ? <span className="c" key={k} onClick={onChord ? () => onChord(transposeChord(b.chord.replace(/^\(|\)$/g, ''), semis, keyName, false)) : undefined}>{transposeChord(b.chord, semis, keyName, prefs.nash)}</span> : <span className="bm" key={k}>{b.mark}</span>)}
               </div>
             )
             : (
               <div className={'ln' + (l.chordOnly ? ' chordonly' : '')} key={j}>
                 {l.segs.map((g, k) => (
                   <span className="seg" key={k}>
-                    <span className="c">{g.chord ? transposeChord(g.chord, semis, keyName, prefs.nash) : ''}</span>
+                    <span className="c" onClick={g.chord && onChord ? () => onChord(transposeChord(g.chord.replace(/^\(|\)$/g, ''), semis, keyName, false)) : undefined}>{g.chord ? transposeChord(g.chord, semis, keyName, prefs.nash) : ''}</span>
                     <span>{g.text || (l.chordOnly ? ' ' : '')}</span>
                   </span>
                 ))}
@@ -589,7 +612,7 @@ function SongEditor({ draft, setDraft, onSave, onCancel, onDelete, say, leader }
         {isRequest && !leader && <p className="hint">Your request goes to the New songs list for the leaders to review. A title and a link is enough; a chart or PDF helps.</p>}
         <div className="row">
           <label>Title<input value={draft.title || ''} onChange={f('title')} /></label>
-          <label>Author / artist<input value={draft.artist || ''} onChange={f('artist')} /></label>
+          <label>Written by<input value={draft.artist || ''} onChange={f('artist')} placeholder="Songwriters" /></label>
         </div>
         <div className="row">
           <label>Original key<select value={draft.key} onChange={f('key')}>{ALL_KEYS.map((k) => <option key={k}>{k}</option>)}</select></label>
@@ -880,5 +903,177 @@ function BulkImport({ say, existing, onDone }) {
         </>
       )}
     </div>
+  );
+}
+
+function SongActions({ song, songs, me, leader, onCopy, onShare, onUpdateTeam, onOpen, onApprove, onDecline }) {
+  const myCopy = song.scope === 'shared' ? songs.find((x) => x.scope === 'personal' && x.linked_song_id === song.id) : null;
+  const team = song.scope === 'personal' && song.linked_song_id ? songs.find((x) => x.id === song.linked_song_id) : null;
+  return (
+    <div className="actions">
+      <span className={'where ' + song.scope}>{song.scope === 'personal' ? 'My library' : song.status === 'requested' ? 'New song request' : 'Team library'}</span>
+      {song.scope === 'shared' && song.status === 'requested' && leader && <><button className="pri" onClick={onApprove}>Add to team library</button><button onClick={onDecline}>Decline</button></>}
+      {song.scope === 'shared' && song.status === 'library' && (myCopy
+        ? <button onClick={() => onOpen(myCopy.id, 'mine')}>Open my copy</button>
+        : <button onClick={onCopy}>Copy to my library</button>)}
+      {song.scope === 'shared' && song.status === 'requested' && <button onClick={onCopy}>Copy to my library</button>}
+      {song.scope === 'personal' && !song.linked_song_id && <button onClick={onShare}>{leader ? 'Move to team library' : 'Suggest to team'}</button>}
+      {team && <button onClick={() => onOpen(team.id, 'team')}>Open team version</button>}
+      {team && leader && <button onClick={onUpdateTeam} title="Replace the team’s chart with your copy">Update team version</button>}
+    </div>
+  );
+}
+
+// Metronome: click on beat 1 accented, light flashes on every beat. Sound can be turned off (flash only).
+function Metronome({ bpm: songBpm, timeSig, click, setClick }) {
+  const initial = Math.min(240, Math.max(30, parseInt(songBpm, 10) || 72));
+  const [bpm, setBpm] = useState(initial);
+  const [on, setOn] = useState(false);
+  const [beat, setBeat] = useState(-1);
+  const [menu, setMenu] = useState(false);
+  const beats = Math.max(1, Math.min(12, parseInt(String(timeSig || '4/4').split('/')[0], 10) || 4));
+  const ctxRef = useRef(null);
+  const clickRef = useRef(click);
+  clickRef.current = click;
+  useEffect(() => {
+    if (!on) { setBeat(-1); return; }
+    let ctx = ctxRef.current;
+    try { if (!ctx) ctx = ctxRef.current = new (window.AudioContext || window.webkitAudioContext)(); ctx.resume?.(); } catch { ctx = null; }
+    const spb = 60 / bpm;
+    let n = 0;
+    let next = ctx ? ctx.currentTime + 0.06 : performance.now() / 1000 + 0.06;
+    const timers = [];
+    const tick = setInterval(() => {
+      const now = ctx ? ctx.currentTime : performance.now() / 1000;
+      while (next < now + 0.12) {
+        const b = n % beats;
+        if (ctx && clickRef.current) {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.frequency.value = b === 0 ? 1500 : 1000;
+          g.gain.setValueAtTime(0.0001, next);
+          g.gain.exponentialRampToValueAtTime(b === 0 ? 0.6 : 0.35, next + 0.002);
+          g.gain.exponentialRampToValueAtTime(0.0001, next + 0.05);
+          o.connect(g).connect(ctx.destination);
+          o.start(next); o.stop(next + 0.06);
+        }
+        const delay = Math.max(0, (next - now) * 1000);
+        timers.push(setTimeout(() => setBeat(b), delay));
+        n++; next += spb;
+      }
+    }, 25);
+    return () => { clearInterval(tick); timers.forEach(clearTimeout); };
+  }, [on, bpm, beats]);
+  useEffect(() => () => { try { ctxRef.current?.close(); } catch {} }, []);
+  return (
+    <div className="metro grp">
+      <button className={on ? 'on' : ''} onClick={() => setOn(!on)} aria-pressed={on} title={on ? 'Stop metronome' : 'Start metronome'}>
+        <span className={'mdot' + (beat === 0 ? ' one' : beat > 0 ? ' hit' : '')} key={on ? beat + ':' + Date.now() : 'off'} /> ♩ {bpm}
+      </button>
+      <button className="iconBtn" onClick={() => setMenu(!menu)} aria-label="Metronome settings" aria-expanded={menu}>▾</button>
+      {menu && (
+        <div className="mmenu">
+          <div className="grp"><button onClick={() => setBpm((b) => Math.max(30, b - 1))} aria-label="Slower">−</button>
+            <input type="number" inputMode="numeric" min="30" max="240" value={bpm} onChange={(e) => setBpm(Math.min(240, Math.max(30, +e.target.value || 30)))} aria-label="Beats per minute" />
+            <button onClick={() => setBpm((b) => Math.min(240, b + 1))} aria-label="Faster">+</button></div>
+          <label className="check"><input type="checkbox" checked={click} onChange={(e) => setClick(e.target.checked)} /> Click sound (off = flash only)</label>
+          <span className="mut small">{beats} beats per bar{songBpm ? '' : ' · set the song’s BPM in Edit to save it'}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChordPanel({ names, capo }) {
+  const [inst, setInst] = useState(() => { try { return localStorage.getItem('ws-inst') || 'guitar'; } catch { return 'guitar'; } });
+  useEffect(() => { try { localStorage.setItem('ws-inst', inst); } catch {} }, [inst]);
+  if (!names.length) return null;
+  return (
+    <section className="chordpanel" aria-label="How to play the chords in this song">
+      <div className="cphead">
+        <h3>Chords in this song{capo ? ` · capo ${capo} shapes` : ''}</h3>
+        <div className="seg-toggle" role="group" aria-label="Instrument">
+          <button className={inst === 'guitar' ? 'on' : ''} onClick={() => setInst('guitar')}>Guitar</button>
+          <button className={inst === 'piano' ? 'on' : ''} onClick={() => setInst('piano')}>Piano</button>
+        </div>
+      </div>
+      <div className="cpgrid">
+        {names.map((n) => <ChordCard key={n + inst} name={n} inst={inst} />)}
+      </div>
+    </section>
+  );
+}
+
+function ChordCard({ name, inst }) {
+  const voicings = useMemo(() => guitarVoicings(name), [name]);
+  const [i, setI] = useState(0);
+  const v = voicings[i];
+  return (
+    <div className="cpcard" id={'chord-' + name}>
+      <div className="cpname">{name}</div>
+      {inst === 'guitar' ? (
+        v ? (
+          <>
+            <GuitarDiagram frets={v.frets} />
+            <div className="cpvar">
+              {voicings.length > 1 && <button aria-label="Previous shape" onClick={() => setI((i - 1 + voicings.length) % voicings.length)}>‹</button>}
+              <span>{v.label}{voicings.length > 1 ? ` · ${i + 1}/${voicings.length}` : ''}</span>
+              {voicings.length > 1 && <button aria-label="Next shape" onClick={() => setI((i + 1) % voicings.length)}>›</button>}
+            </div>
+            {v.bassNote && <div className="cpnote">+ {v.bassNote} in the bass</div>}
+          </>
+        ) : <div className="cpnote">No diagram</div>
+      ) : <PianoDiagram name={name} />}
+    </div>
+  );
+}
+
+function GuitarDiagram({ frets }) {
+  const played = frets.filter((f) => f > 0);
+  const max = Math.max(0, ...played);
+  const base = max <= 4 ? 1 : Math.min(...played);
+  const W = 96, H = 118, left = 14, top = 22, sw = 13.6, fh = 18;
+  const rows = 5;
+  const x = (s) => left + s * sw;
+  const counts = {};
+  played.forEach((f) => { counts[f] = (counts[f] || 0) + 1; });
+  const low = played.length ? Math.min(...played) : 0;
+  const barreFret = low && !frets.includes(0) && counts[low] >= 2 && frets.lastIndexOf(low) - frets.indexOf(low) >= 2 ? low : null;
+  let bFrom = -1, bTo = -1;
+  if (barreFret) frets.forEach((f, s) => { if (f === barreFret) { if (bFrom < 0) bFrom = s; bTo = s; } });
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={`Fingering: ${frets.map((f) => (f < 0 ? 'x' : f)).join(' ')}`}>
+      {base === 1 ? <rect x={left - 1} y={top - 3} width={sw * 5 + 2} height="3" fill="currentColor" /> : <text x={left + sw * 5 + 5} y={top + fh * 0.7} fontSize="10" fill="currentColor">{base}fr</text>}
+      {Array.from({ length: rows + 1 }, (_, r) => <line key={'f' + r} x1={left} x2={left + sw * 5} y1={top + r * fh} y2={top + r * fh} stroke="currentColor" strokeOpacity=".5" />)}
+      {frets.map((_, s) => <line key={'s' + s} x1={x(s)} x2={x(s)} y1={top} y2={top + rows * fh} stroke="currentColor" strokeOpacity=".7" />)}
+      {frets.map((f, s) => f < 0
+        ? <text key={'m' + s} x={x(s)} y={top - 8} fontSize="10" textAnchor="middle" fill="currentColor">×</text>
+        : f === 0 ? <circle key={'o' + s} cx={x(s)} cy={top - 11} r="3.2" fill="none" stroke="currentColor" /> : null)}
+      {barreFret && <rect x={x(bFrom) - 5} y={top + (barreFret - base + 0.5) * fh - 5} width={x(bTo) - x(bFrom) + 10} height="10" rx="5" className="dot" />}
+      {frets.map((f, s) => f > 0 && f !== barreFret ? <circle key={'d' + s} cx={x(s)} cy={top + (f - base + 0.5) * fh} r="5" className="dot" /> : null)}
+    </svg>
+  );
+}
+
+function PianoDiagram({ name }) {
+  const p = pianoNotes(name);
+  if (!p) return <div className="cpnote">No diagram</div>;
+  const span = 29; // C to E two octaves up
+  const on = new Set(p.keys);
+  const isBlack = (k) => [1, 3, 6, 8, 10].includes(k % 12);
+  const whites = [];
+  for (let k = 0; k < span; k++) if (!isBlack(k)) whites.push(k);
+  const ww = 8.4, W = whites.length * ww, H = 52;
+  const wx = (k) => whites.indexOf(k) * ww;
+  return (
+    <>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: 150 }} role="img" aria-label={`Notes: ${p.names.join(', ')}${p.bassName ? `, bass ${p.bassName}` : ''}`}>
+        {whites.map((k) => <rect key={k} x={wx(k)} y="0" width={ww - 0.6} height={H} rx="1.2" fill={on.has(k) ? 'var(--chordc)' : '#fff'} stroke="#888" strokeWidth=".5" />)}
+        {Array.from({ length: span }, (_, k) => k).filter(isBlack).map((k) => (
+          <rect key={k} x={wx(k - 1) + ww * 0.62} y="0" width={ww * 0.7} height={H * 0.6} rx="1" fill={on.has(k) ? 'var(--chordc)' : '#222'} />
+        ))}
+        {p.bass != null && <circle cx={(isBlack(p.bass) ? wx(p.bass - 1) + ww * 0.97 : wx(p.bass) + ww / 2 - 0.3)} cy={H - 6} r="2.6" fill="#2f6b3a" />}
+      </svg>
+      <div className="cpnote">{p.names.join(' · ')}{p.bassName ? ` · bass ${p.bassName}` : ''}</div>
+    </>
   );
 }

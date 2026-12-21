@@ -166,6 +166,47 @@ th { font-size: 13px; color: var(--mut); font-weight: 600; }
   .stack td:empty { display: none; }
 }
 
+/* Writers, library actions */
+.writers { font-size: 15px; color: var(--mut); margin-top: 4px; }
+.stage .writers { color: #c8ced6; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -6px 0 14px; }
+.actions button { min-height: 38px; font-size: 14px; }
+.where { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; background: var(--pan); color: var(--mut); }
+.where.personal { background: #e6efff; color: #0b4f8a; }
+.stage .where { background: #1c232b; color: #aeb6c0; }
+.stage .actions button { background: #14181d; color: #eef1f5; border-color: #2a3139; }
+.stage .actions button.pri { background: var(--red); border-color: var(--red); color: #fff; }
+.itemwrap { display: flex; align-items: center; gap: 4px; }
+.itemwrap .item { flex: 1; }
+.approve { min-height: 36px; padding: 0 10px; font-size: 13px; border-color: #2f6b3a; color: #2f6b3a; flex: none; }
+.c[onclick], .sheet .c { cursor: pointer; }
+/* Metronome */
+.metro { position: relative; }
+.mdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: currentColor; opacity: .25; margin-right: 6px; vertical-align: middle; }
+.mdot.hit { opacity: 1; animation: mflash .18s ease-out; }
+.mdot.one { opacity: 1; background: #ff6b6b; transform: scale(1.35); animation: mflash .18s ease-out; }
+@keyframes mflash { from { transform: scale(1.7); } }
+.mmenu { position: absolute; z-index: 15; top: calc(100% + 6px); left: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 10px; min-width: 240px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.mmenu input[type=number] { width: 80px; text-align: center; }
+/* Chord helper */
+.chordpanel { --chordc: #f5b942; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); }
+.stage .chordpanel { border-color: #2a2f36; }
+.cphead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.cphead h3 { margin: 0; font-size: 16px; }
+.cpgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
+.cpcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 8px; display: grid; justify-items: center; gap: 4px; background: var(--card); scroll-margin: 80px; }
+.stage .cpcard { background: #101418; border-color: #262c34; color: #eef1f5; }
+.cpname { font-weight: 700; font-size: 18px; color: var(--red); }
+.stage .cpname { color: #f5b942; }
+.cpcard .dot { fill: var(--ink); }
+.stage .cpcard .dot { fill: #f5b942; }
+.cpvar { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut); }
+.cpvar button { min-height: 30px; padding: 0 8px; }
+.cpnote { font-size: 12px; color: var(--mut); text-align: center; }
+.stage .cpnote, .stage .cpvar { color: #a8b0ba; }
+.stage .seg-toggle button:not(.on), .stage .cpvar button { background: #14181d; color: #eef1f5; border-color: #2a3139; }
+aside .search button { flex: none; }
+
 /* Listen row and player */
 .listen { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -8px 0 18px; }
 .lbtn { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; }
@@ -200,7 +241,7 @@ th { font-size: 13px; color: var(--mut); font-weight: 600; }
 @media print {
   @page { margin: 14mm; }
   body { background: #fff !important; color: #000 !important; overflow: visible; }
-  .top, .banner, aside, .bar, .nav, .toast, .req, .hint, .listen { display: none !important; }
+  .top, .banner, aside, .bar, .nav, .toast, .req, .hint, .listen, .actions, .chordpanel { display: none !important; }
   .app, .body, main.detail { display: block !important; height: auto !important; }
   .scrollpane, .scrollpane.stage { overflow: visible !important; padding: 0 !important; background: #fff !important; color: #000 !important; }
   .c, .stage .c { color: #000 !important; }
