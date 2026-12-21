@@ -234,6 +234,13 @@ th { font-size: 13px; color: var(--mut); font-weight: 600; }
 .cpname { font-weight: 700; font-size: 18px; color: var(--red); }
 .stage .cpname { color: #f5b942; }
 .cpcard .fdot { fill: var(--ink); }
+.cpcard .fdot.soft, .stage .cpcard .fdot.soft { fill: none; stroke: currentColor; stroke-width: 1.4; opacity: .8; }
+.cpcard .dotlbl.soft, .stage .cpcard .dotlbl.soft { fill: currentColor; }
+.cpcard .dotlbl { fill: var(--card, #fff); }
+.stage .cpcard .dotlbl { fill: #101418; }
+.cpinst { flex-wrap: wrap; }
+.cpinst button { padding: 0 10px; }
+.cphelp { text-align: left; margin: -4px 0 10px; }
 .stage .cpcard .fdot { fill: #f5b942; }
 .cpvar { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut); }
 .cpvar button { min-height: 30px; padding: 0 8px; }

@@ -5,7 +5,7 @@ import PdfChart from './PdfChart';
 import { pdfToChart } from '@/lib/pdfToChart';
 import { splitPdf, slicePdf, readTextChart, normTitle } from '@/lib/bulkImport';
 import { searchUrls, embedFor } from '@/lib/links';
-import { guitarVoicings, pianoNotes, chordsInBody } from '@/lib/chords';
+import { guitarVoicings, fourStringVoicings, bassPattern, violinNotes, NOTE_NAMES, pianoNotes, chordsInBody } from '@/lib/chords';
 import { ALL_TAGS, suggestTags } from '@/lib/tags';
 import {
   ALL_KEYS, parseChart, transposeChord, transposeKey, semisBetween, shapeKey,
@@ -552,7 +552,8 @@ function SongView({ song, current, prefs, settings, showPdf, onChord, actions, o
         song.body ? <ChartBody body={song.body} semis={semis} keyName={shown} prefs={prefs} onChord={onChord} /> : <MissingChart song={song} />
       )}
       {prefs.chords && song.kind === 'chart' && !showPdf && (
-        <ChordPanel names={chordsInBody(song.body, (c) => transposeChord(c, semis, shown, false))} capo={current.capo} />
+        <ChordPanel names={chordsInBody(song.body, (c) => transposeChord(c, semis, shown, false))}
+          sounding={chordsInBody(song.body, (c) => transposeChord(c, semisBetween(song.key, current.key), current.key, false))} capo={current.capo} />
       )}
       {(song.ccli_number || song.copyright) && (
         <div className="ccli">
@@ -1063,74 +1064,141 @@ function Metronome({ bpm: songBpm, timeSig, click, setClick }) {
   );
 }
 
-function ChordPanel({ names, capo }) {
+const INSTRUMENTS = [['guitar', 'Guitar'], ['piano', 'Piano'], ['bass', 'Bass'], ['ukulele', 'Ukulele'], ['mandolin', 'Mandolin'], ['violin', 'Violin']];
+
+function ChordPanel({ names, sounding, capo }) {
   const [inst, setInst] = useState(() => { try { return localStorage.getItem('ws-inst') || 'guitar'; } catch { return 'guitar'; } });
   useEffect(() => { try { localStorage.setItem('ws-inst', inst); } catch {} }, [inst]);
   if (!names.length) return null;
+  // Only guitar reads capo shapes; everyone else plays the chords as they sound.
+  const list = inst === 'guitar' || !sounding || sounding.length !== names.length ? names : sounding;
+  const capoNote = capo ? (inst === 'guitar' ? ` · capo ${capo} shapes` : ' · real chords (no capo)') : '';
   return (
     <section className="chordpanel" aria-label="How to play the chords in this song">
       <div className="cphead">
-        <h3>Chords in this song{capo ? ` · capo ${capo} shapes` : ''}</h3>
-        <div className="seg-toggle" role="group" aria-label="Instrument">
-          <button className={inst === 'guitar' ? 'on' : ''} onClick={() => setInst('guitar')}>Guitar</button>
-          <button className={inst === 'piano' ? 'on' : ''} onClick={() => setInst('piano')}>Piano</button>
+        <h3>Chords in this song{capoNote}</h3>
+        <div className="seg-toggle cpinst" role="group" aria-label="Instrument">
+          {INSTRUMENTS.map(([k, l]) => <button key={k} className={inst === k ? 'on' : ''} onClick={() => setInst(k)}>{l}</button>)}
         </div>
       </div>
+      {inst === 'violin' && <p className="cpnote cphelp">First position. Numbers are fingers (0 = open string). The highlighted pair is an easy double stop.</p>}
+      {inst === 'bass' && <p className="cpnote cphelp">R = root, 5 = fifth, 8 = octave, 3 = third. Playing just the root is always safe.</p>}
       <div className="cpgrid">
-        {names.map((n) => <ChordCard key={n + inst} name={n} inst={inst} />)}
+        {list.map((n) => <ChordCard key={n + inst} name={n} inst={inst} />)}
       </div>
     </section>
   );
 }
 
 function ChordCard({ name, inst }) {
-  const voicings = useMemo(() => guitarVoicings(name), [name]);
+  const voicings = useMemo(() => (inst === 'guitar' ? guitarVoicings(name) : inst === 'ukulele' || inst === 'mandolin' ? fourStringVoicings(name, inst) : []), [name, inst]);
   const [i, setI] = useState(0);
   const v = voicings[i];
+  let body;
+  if (inst === 'piano') body = <PianoDiagram name={name} />;
+  else if (inst === 'bass') body = <BassDiagram name={name} />;
+  else if (inst === 'violin') body = <ViolinDiagram name={name} />;
+  else body = v ? (
+    <>
+      <FretDiagram frets={v.frets} strings={inst === 'guitar' ? null : inst === 'ukulele' ? ['G', 'C', 'E', 'A'] : ['G', 'D', 'A', 'E']} />
+      <div className="cpvar">
+        {voicings.length > 1 && <button aria-label="Previous shape" onClick={() => setI((i - 1 + voicings.length) % voicings.length)}>‹</button>}
+        <span>{v.label}{voicings.length > 1 ? ` · ${i + 1}/${voicings.length}` : ''}</span>
+        {voicings.length > 1 && <button aria-label="Next shape" onClick={() => setI((i + 1) % voicings.length)}>›</button>}
+      </div>
+      {v.bassNote && <div className="cpnote">+ {v.bassNote} in the bass</div>}
+    </>
+  ) : <div className="cpnote">No diagram</div>;
   return (
     <div className="cpcard" id={'chord-' + name}>
       <div className="cpname">{name}</div>
-      {inst === 'guitar' ? (
-        v ? (
-          <>
-            <GuitarDiagram frets={v.frets} />
-            <div className="cpvar">
-              {voicings.length > 1 && <button aria-label="Previous shape" onClick={() => setI((i - 1 + voicings.length) % voicings.length)}>‹</button>}
-              <span>{v.label}{voicings.length > 1 ? ` · ${i + 1}/${voicings.length}` : ''}</span>
-              {voicings.length > 1 && <button aria-label="Next shape" onClick={() => setI((i + 1) % voicings.length)}>›</button>}
-            </div>
-            {v.bassNote && <div className="cpnote">+ {v.bassNote} in the bass</div>}
-          </>
-        ) : <div className="cpnote">No diagram</div>
-      ) : <PianoDiagram name={name} />}
+      {body}
     </div>
   );
 }
 
-function GuitarDiagram({ frets }) {
+// Fretted chord box for guitar (6 strings), ukulele and mandolin (4).
+function FretDiagram({ frets, strings }) {
+  const n = frets.length;
   const played = frets.filter((f) => f > 0);
   const max = Math.max(0, ...played);
   const base = max <= 4 ? 1 : Math.min(...played);
-  const W = 96, H = 118, left = 14, top = 22, sw = 13.6, fh = 18;
-  const rows = 5;
+  const W = 96, top = 22, fh = 18, rows = 5;
+  const sw = n === 6 ? 13.6 : 20, left = (W - sw * (n - 1)) / 2 - (n === 6 ? 0 : 4);
+  const H = strings ? 130 : 118;
   const x = (s) => left + s * sw;
   const counts = {};
   played.forEach((f) => { counts[f] = (counts[f] || 0) + 1; });
   const low = played.length ? Math.min(...played) : 0;
-  const barreFret = low && !frets.includes(0) && counts[low] >= 2 && frets.lastIndexOf(low) - frets.indexOf(low) >= 2 ? low : null;
+  const barreFret = n === 6 && low && !frets.includes(0) && counts[low] >= 2 && frets.lastIndexOf(low) - frets.indexOf(low) >= 2 ? low : null;
   let bFrom = -1, bTo = -1;
   if (barreFret) frets.forEach((f, s) => { if (f === barreFret) { if (bFrom < 0) bFrom = s; bTo = s; } });
+  const right = x(n - 1);
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={`Fingering: ${frets.map((f) => (f < 0 ? 'x' : f)).join(' ')}`}>
-      {base === 1 ? <rect x={left - 1} y={top - 3} width={sw * 5 + 2} height="3" fill="currentColor" /> : <text x={left + sw * 5 + 5} y={top + fh * 0.7} fontSize="10" fill="currentColor">{base}fr</text>}
-      {Array.from({ length: rows + 1 }, (_, r) => <line key={'f' + r} x1={left} x2={left + sw * 5} y1={top + r * fh} y2={top + r * fh} stroke="currentColor" strokeOpacity=".5" />)}
+      {base === 1 ? <rect x={left - 1} y={top - 3} width={right - left + 2} height="3" fill="currentColor" /> : <text x={right + 5} y={top + fh * 0.7} fontSize="10" fill="currentColor">{base}fr</text>}
+      {Array.from({ length: rows + 1 }, (_, r) => <line key={'f' + r} x1={left} x2={right} y1={top + r * fh} y2={top + r * fh} stroke="currentColor" strokeOpacity=".5" />)}
       {frets.map((_, s) => <line key={'s' + s} x1={x(s)} x2={x(s)} y1={top} y2={top + rows * fh} stroke="currentColor" strokeOpacity=".7" />)}
       {frets.map((f, s) => f < 0
         ? <text key={'m' + s} x={x(s)} y={top - 8} fontSize="10" textAnchor="middle" fill="currentColor">×</text>
         : f === 0 ? <circle key={'o' + s} cx={x(s)} cy={top - 11} r="3.2" fill="none" stroke="currentColor" /> : null)}
       {barreFret && <rect x={x(bFrom) - 5} y={top + (barreFret - base + 0.5) * fh - 5} width={x(bTo) - x(bFrom) + 10} height="10" rx="5" className="fdot" />}
       {frets.map((f, s) => f > 0 && f !== barreFret ? <circle key={'d' + s} cx={x(s)} cy={top + (f - base + 0.5) * fh} r="5" className="fdot" /> : null)}
+      {strings && strings.map((l, s) => <text key={'n' + s} x={x(s)} y={top + rows * fh + 11} fontSize="9" textAnchor="middle" fill="currentColor" opacity=".7">{l}</text>)}
     </svg>
+  );
+}
+const GuitarDiagram = FretDiagram;
+
+// Bass: one box with root, fifth, octave and third, labelled.
+function BassDiagram({ name }) {
+  const p = useMemo(() => bassPattern(name), [name]);
+  if (!p) return <div className="cpnote">No diagram</div>;
+  const fs = p.dots.map((d) => d.f);
+  const lo = Math.min(...fs), hi = Math.max(...fs);
+  const base = hi <= 5 ? 1 : Math.max(1, lo);
+  const W = 96, top = 22, fh = 18, rows = 5, sw = 20, left = 14;
+  const x = (s) => left + s * sw;
+  const right = x(3);
+  return (
+    <>
+      <svg viewBox={`0 0 ${W} 130`} width={W} height={130} role="img" aria-label={`Bass: ${p.note}`}>
+        {base === 1 ? <rect x={left - 1} y={top - 3} width={right - left + 2} height="3" fill="currentColor" /> : <text x={right + 5} y={top + fh * 0.7} fontSize="10" fill="currentColor">{base}fr</text>}
+        {Array.from({ length: rows + 1 }, (_, r) => <line key={'f' + r} x1={left} x2={right} y1={top + r * fh} y2={top + r * fh} stroke="currentColor" strokeOpacity=".5" />)}
+        {[0, 1, 2, 3].map((s) => <line key={'s' + s} x1={x(s)} x2={x(s)} y1={top} y2={top + rows * fh} stroke="currentColor" strokeOpacity=".7" strokeWidth={1.6 - s * 0.25} />)}
+        {p.dots.map((d, k) => d.f === 0
+          ? <g key={k}><circle cx={x(d.s)} cy={top - 11} r="6" fill="none" stroke="currentColor" /><text x={x(d.s)} y={top - 8} fontSize="8" textAnchor="middle" fill="currentColor">{d.label}</text></g>
+          : <g key={k}><circle cx={x(d.s)} cy={top + (d.f - base + 0.5) * fh} r="7" className={d.label === 'R' ? 'fdot' : 'fdot soft'} /><text x={x(d.s)} y={top + (d.f - base + 0.5) * fh + 3} fontSize="8" fontWeight="700" textAnchor="middle" className={d.label === 'R' ? 'dotlbl' : 'dotlbl soft'}>{d.label}</text></g>)}
+        {['E', 'A', 'D', 'G'].map((l, s) => <text key={l} x={x(s)} y={top + rows * fh + 11} fontSize="9" textAnchor="middle" fill="currentColor" opacity=".7">{l}</text>)}
+      </svg>
+      <div className="cpnote">{p.note}</div>
+    </>
+  );
+}
+
+// Violin: four strings, first position, chord tones marked with finger numbers.
+function ViolinDiagram({ name }) {
+  const v = useMemo(() => violinNotes(name), [name]);
+  if (!v) return <div className="cpnote">No diagram</div>;
+  const W = 96, top = 18, rh = 13, sw = 20, left = 18;
+  const x = (s) => left + s * sw;
+  const y = (semi) => top + semi * rh;
+  const inBest = (s, semi) => v.best && ((v.best.s === s && v.best.a.semi === semi) || (v.best.s + 1 === s && v.best.b.semi === semi));
+  return (
+    <>
+      <svg viewBox={`0 0 ${W} 132`} width={W} height={132} role="img" aria-label={`Violin, notes ${v.names.map((n) => NOTE_NAMES[n]).join(' ')}`}>
+        <rect x={x(0) - 4} y={top - 4} width={x(3) - x(0) + 8} height="3" fill="currentColor" />
+        {[0, 1, 2, 3].map((s) => <line key={s} x1={x(s)} x2={x(s)} y1={top} y2={y(7) + 6} stroke="currentColor" strokeOpacity=".7" strokeWidth={1.5 - s * 0.2} />)}
+        {v.strings.map((spots, s) => spots.map((sp) => (
+          <g key={s + '-' + sp.semi}>
+            <circle cx={x(s)} cy={y(sp.semi) + 2} r="6.5" className={inBest(s, sp.semi) ? 'fdot' : 'fdot soft'} />
+            <text x={x(s)} y={y(sp.semi) + 5} fontSize="8" fontWeight="700" textAnchor="middle" className={inBest(s, sp.semi) ? 'dotlbl' : 'dotlbl soft'}>{sp.finger}</text>
+          </g>
+        )))}
+        {['G', 'D', 'A', 'E'].map((l, s) => <text key={l} x={x(s)} y={128} fontSize="9" textAnchor="middle" fill="currentColor" opacity=".7">{l}</text>)}
+      </svg>
+      <div className="cpnote">{v.names.map((n) => NOTE_NAMES[n]).join(' · ')}{v.best ? ` · pair ${'GDAE'[v.best.s]}+${'GDAE'[v.best.s + 1]}` : ''}</div>
+    </>
   );
 }
 
