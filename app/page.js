@@ -6,6 +6,8 @@ import { sql } from '@/lib/db';
 import { signOut } from './auth/actions';
 import StandApp from '@/components/StandApp';
 
+export const dynamic = 'force-dynamic';
+
 async function Gate() {
   // Not signed in → the sign-in page (done here rather than in middleware so it runs the same on any host)
   const { data } = await auth.getSession();
