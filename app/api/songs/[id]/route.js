@@ -2,6 +2,7 @@ import { guarded, json, canEdit } from '@/lib/guard';
 import { sql } from '@/lib/db';
 import { notifySlack } from '@/lib/slack';
 import { loadVisibleSong, canModify, deletePdfIfUnused } from '@/lib/songAccess';
+import { link } from '@/lib/links';
 
 export const GET = guarded(async (req, { params }, me) => {
   const { id } = await params;
@@ -30,7 +31,8 @@ export const PUT = guarded(async (req, { params }, me) => {
   await sql`update songs set title=${b.title || 'Untitled'}, artist=${b.artist || null}, ccli_number=${b.ccli_number || null}, copyright=${b.copyright || null},
     key=${b.key || 'G'}, bpm=${b.bpm || null}, time_sig=${b.time_sig || null}, kind=${b.kind === 'pdf' ? 'pdf' : 'chart'}, body=${b.body || null},
     pdf_key=${b.pdf_key || null}, pdf_name=${b.pdf_name || null}, reference_url=${b.reference_url || null}, request_note=${b.request_note || null},
-    status=${status}, updated_at=now() where id=${id}`;
+    status=${status}, spotify_url=${link(b.spotify_url, 'spotify.com')}, apple_url=${link(b.apple_url, 'apple.com')}, youtube_url=${link(b.youtube_url, 'youtu')},
+    updated_at=now() where id=${id}`;
   if (cur.pdf_key && b.pdf_key !== cur.pdf_key) await deletePdfIfUnused(cur.pdf_key);
   return json({ ok: true });
 });

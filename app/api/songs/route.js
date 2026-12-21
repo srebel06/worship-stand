@@ -1,6 +1,7 @@
 import { guarded, json, canEdit } from '@/lib/guard';
 import { sql } from '@/lib/db';
 import { notifySlack } from '@/lib/slack';
+import { link } from '@/lib/links';
 
 export const GET = guarded(async (req, ctx, me) => {
   const rows = await sql`
@@ -26,11 +27,12 @@ export const POST = guarded(async (req, ctx, me) => {
   }
   const [row] = await sql`
     insert into songs (title, artist, ccli_number, copyright, key, bpm, time_sig, kind, body, pdf_key, pdf_name, created_by, status, requested_by,
-                       request_note, reference_url, scope, owner_email, linked_song_id)
+                       request_note, reference_url, scope, owner_email, linked_song_id, spotify_url, apple_url, youtube_url)
     values (${b.title || 'Untitled'}, ${b.artist || null}, ${b.ccli_number || null}, ${b.copyright || null}, ${b.key || 'G'}, ${b.bpm || null}, ${b.time_sig || null},
             ${b.kind === 'pdf' ? 'pdf' : 'chart'}, ${b.body || null}, ${b.pdf_key || null}, ${b.pdf_name || null}, ${me.email},
             ${status}, ${status === 'requested' ? me.userName || me.email : null}, ${b.request_note || null}, ${b.reference_url || null},
-            ${personal ? 'personal' : 'shared'}, ${personal ? me.email : null}, ${personal ? linked : null})
+            ${personal ? 'personal' : 'shared'}, ${personal ? me.email : null}, ${personal ? linked : null},
+            ${link(b.spotify_url, 'spotify.com')}, ${link(b.apple_url, 'apple.com')}, ${link(b.youtube_url, 'youtu')})
     returning id, status, scope`;
   if (status === 'requested') {
     await notifySlack(`🎵 New song request: *${b.title || 'Untitled'}*${b.artist ? ' — ' + b.artist : ''} from ${me.userName || me.email}${b.request_note ? '\n> ' + b.request_note : ''}`);

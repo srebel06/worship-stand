@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PdfChart from './PdfChart';
 import { pdfToChart } from '@/lib/pdfToChart';
+import { splitPdf, slicePdf, readTextChart } from '@/lib/bulkImport';
+import { searchUrls, embedFor } from '@/lib/links';
 import {
   ALL_KEYS, parseChart, transposeChord, transposeKey, semisBetween, shapeKey,
   readDirectives, chordsOverLyricsToInline,
@@ -293,6 +295,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
           <button className={tab === 'library' ? 'on' : ''} onClick={() => { setTab('library'); setDraft(null); }}>Library</button>
           <button className={tab === 'new' ? 'on' : ''} onClick={() => { setTab('new'); setDraft(null); setSongId(null); }}>New songs{requests.length > 0 && <span className="badge">{requests.length}</span>}</button>
           <button className={tab === 'sets' ? 'on' : ''} onClick={() => { setTab('sets'); setDraft(null); }}>Setlists</button>
+          {leader && <button className={tab === 'import' ? 'on' : ''} onClick={() => { setTab('import'); setDraft(null); }}>Import</button>}
           {leader && <button className={tab === 'report' ? 'on' : ''} onClick={() => { setTab('report'); setDraft(null); }}>CCLI report</button>}
           {admin && <button className={tab === 'team' ? 'on' : ''} onClick={() => { setTab('team'); setDraft(null); }}>Team</button>}
           {admin && <button className={tab === 'settings' ? 'on' : ''} onClick={() => { setTab('settings'); setDraft(null); }}>Settings</button>}
@@ -362,6 +365,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
           ) : tab === 'team' ? <Team say={say} me={me} />
             : tab === 'settings' ? <Settings say={say} onSaved={setSettings} />
             : tab === 'report' ? <Report />
+            : tab === 'import' ? <BulkImport say={say} existing={library} onDone={() => { loadSongs(); setTab('library'); setLibScope('team'); }} />
             : tab === 'sets' && setData && setMode === 'edit' ? (
               <SetEditor setData={setData} setSetData={setSetData} songs={library} leader={leader} say={say}
                 onBack={() => setSetData(null)} onPlay={(i = 0) => { setIdx(i); setSetMode('play'); }}
@@ -485,6 +489,7 @@ function SongView({ song, current, prefs, settings, showPdf }) {
         {song.time_sig && <span><b>{song.time_sig}</b></span>}
         {song.artist && <span>{song.artist}</span>}
       </div>
+      <Listen song={song} />
       {song.kind === 'pdf' || showPdf ? (
         song.pdf_key ? <PdfChart url={`/api/songs/${song.id}/pdf`} semis={semis} displayKey={shown} nashville={prefs.nash} zoom={prefs.zoom} showOriginal={prefs.orig} /> : <p className="hint">No PDF uploaded yet.</p>
       ) : (
@@ -596,6 +601,12 @@ function SongEditor({ draft, setDraft, onSave, onCancel, onDelete, say, leader }
           <label>Copyright line<input value={draft.copyright || ''} onChange={f('copyright')} placeholder="2019 Publisher Name" /></label>
           <label>Reference link (YouTube, Spotify)<input type="url" value={draft.reference_url || ''} onChange={f('reference_url')} placeholder="https://" /></label>
         </div>
+        <div className="row">
+          <label>Spotify link<input type="url" value={draft.spotify_url || ''} onChange={f('spotify_url')} placeholder="https://open.spotify.com/track/…" /></label>
+          <label>Apple Music link<input type="url" value={draft.apple_url || ''} onChange={f('apple_url')} placeholder="https://music.apple.com/…" /></label>
+          <label>YouTube link<input type="url" value={draft.youtube_url || ''} onChange={f('youtube_url')} placeholder="https://www.youtube.com/watch?v=…" /></label>
+        </div>
+        <p className="mut small" style={{ margin: 0 }}>In Spotify or Apple Music: Share → Copy Link, then paste. With a link saved, the song plays right on its page.</p>
         {isRequest && <label>Why this song? (optional)<input value={draft.request_note || ''} onChange={f('request_note')} /></label>}
         <div className="seg-toggle" role="group" aria-label="Chart type">
           <button className={draft.kind === 'chart' ? 'on' : ''} onClick={() => setDraft({ ...draft, kind: 'chart' })}>Type or paste chart</button>
@@ -759,6 +770,115 @@ function Report() {
           {rows && rows.length === 0 && <tr><td colSpan={4} className="mut">No songs used in this range yet.</td></tr>}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function Listen({ song }) {
+  const [open, setOpen] = useState(false);
+  const urls = searchUrls(song);
+  const embed = embedFor(song);
+  const canEmbed = !(typeof window !== 'undefined' && window.__WS_DEMO);
+  return (
+    <div className="listen">
+      <span className="mut small">Listen</span>
+      <a className="lbtn sp" href={urls.spotify} target="_blank" rel="noreferrer">Spotify</a>
+      <a className="lbtn am" href={urls.apple} target="_blank" rel="noreferrer">Apple Music</a>
+      <a className="lbtn yt" href={urls.youtube} target="_blank" rel="noreferrer">YouTube</a>
+      {embed && canEmbed && <button className={'lbtn' + (open ? ' on' : '')} onClick={() => setOpen(!open)}>{open ? 'Hide player' : '▶ Play here'}</button>}
+      {!(song.spotify_url || song.apple_url || song.youtube_url) && <span className="mut small">searches by title</span>}
+      {open && embed && (
+        <div className={'player ' + embed.kind}>
+          <iframe title={`${song.title} player`} src={embed.src} style={embed.height ? { height: embed.height } : undefined}
+            allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BulkImport({ say, existing, onDone }) {
+  const [rows, setRows] = useState([]);
+  const [busy, setBusy] = useState('');
+  const buffers = useRef({});
+  const have = useMemo(() => new Set(existing.map((s) => s.title.trim().toLowerCase())), [existing]);
+  const addFiles = async (files) => {
+    const list = [...files];
+    for (const f of list) {
+      try {
+        if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+          setBusy(`Reading ${f.name}…`);
+          const { songs, buffer } = await splitPdf(f, (m) => setBusy(`${f.name}: ${m}`));
+          buffers.current[f.name] = buffer;
+          setRows((r) => [...r, ...songs.map((x) => ({ ...x, include: !have.has(x.title.trim().toLowerCase()) }))]);
+        } else if (/\.(cho|chordpro|chopro|pro|crd|txt|onsong)$/i.test(f.name)) {
+          const song = await readTextChart(f);
+          setRows((r) => [...r, { ...song, include: !have.has(song.title.trim().toLowerCase()) }]);
+        } else say(`Skipped ${f.name}: PDF or ChordPro/text files only`);
+      } catch (e) { say(`Couldn’t read ${f.name}`); }
+    }
+    setBusy('');
+  };
+  const upd = (id, patch) => setRows((r) => r.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const chosen = rows.filter((r) => r.include);
+  const run = async () => {
+    let done = 0, failed = 0;
+    for (const r of chosen) {
+      setBusy(`Adding ${done + 1} of ${chosen.length}: ${r.title}`);
+      try {
+        let pdf = {};
+        const buf = buffers.current[r.source];
+        if (buf && r.pages) {
+          const blob = await slicePdf(buf, r.pages);
+          if (blob.size < 4 * 1024 * 1024) {
+            const fd = new FormData();
+            fd.append('file', new File([blob], `${r.title.replace(/[^\w\s-]/g, '').trim() || 'song'}.pdf`, { type: 'application/pdf' }));
+            pdf = await api('/api/upload', { method: 'POST', body: fd });
+          }
+        }
+        await api('/api/songs', { method: 'POST', body: { title: r.title, artist: r.artist, key: r.key, ccli_number: r.ccli_number, copyright: r.copyright, bpm: r.bpm, time_sig: r.time_sig, kind: r.kind === 'chart' ? 'chart' : 'pdf', body: r.body, ...pdf, status: 'library' } });
+        done++;
+      } catch { failed++; }
+    }
+    setBusy('');
+    say(`Added ${done} song${done === 1 ? '' : 's'}${failed ? ` — ${failed} failed, try those again` : ''}`);
+    if (done) { setRows((r) => r.filter((x) => !x.include)); onDone(); }
+  };
+  const label = { ok: 'Ready', check: 'Check', pdf: 'Keep as PDF', scanned: 'Scanned — PDF' };
+  return (
+    <div className="form wide">
+      <h2 className="brand" style={{ fontSize: 30 }}>Import songs</h2>
+      <p className="mut">Drop in one big PDF of your songs, separate PDFs, or ChordPro/text files from SongSelect. Each song is split out and converted to a chart; you review the list before anything is added. The original pages stay attached to each song.</p>
+      <label className="drop" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}>
+        <span><b>Choose files</b> or drop them here</span>
+        <input type="file" multiple accept=".pdf,.cho,.chordpro,.chopro,.pro,.crd,.txt,.onsong,application/pdf,text/plain" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+      </label>
+      {busy && <p className="hint" role="status">{busy}</p>}
+      {rows.length > 0 && (
+        <>
+          <div className="grp" style={{ flexWrap: 'wrap' }}>
+            <strong style={{ marginRight: 'auto' }}>{rows.length} songs found · {chosen.length} selected</strong>
+            <button onClick={() => setRows((r) => r.map((x) => ({ ...x, include: !have.has(x.title.trim().toLowerCase()) })))}>Skip ones already in library</button>
+            <button onClick={() => setRows([])}>Clear</button>
+            <button className="pri" disabled={!chosen.length || !!busy} onClick={run}>Add {chosen.length} to library</button>
+          </div>
+          <table className="stack imp">
+            <thead><tr><th></th><th>Title</th><th>Key</th><th>Result</th><th>From</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className={r.include ? '' : 'off'}>
+                  <td data-l="Add"><input type="checkbox" checked={r.include} onChange={(e) => upd(r.id, { include: e.target.checked })} aria-label={`Add ${r.title}`} /></td>
+                  <td data-l="Title"><input value={r.title} onChange={(e) => upd(r.id, { title: e.target.value })} />{have.has(r.title.trim().toLowerCase()) && <span className="tag">Already in library</span>}</td>
+                  <td data-l="Key"><select value={r.key} onChange={(e) => upd(r.id, { key: e.target.value })}>{ALL_KEYS.map((k) => <option key={k}>{k}</option>)}</select></td>
+                  <td data-l="Result"><span className={'res ' + r.status}>{label[r.status]}</span>{r.chords ? <span className="mut small"> · {r.chords} chords{r.leadSheet ? ' · lead sheet' : ''}</span> : null}{[...(r.issues || []), ...(r.notes || [])].length > 0 && <div className="mut small">{[...(r.issues || []), ...(r.notes || [])].join(' · ')}</div>}</td>
+                  <td data-l="From" className="mut small">{r.source}{r.pages ? ` · p${r.pages[0] + 1}${r.pages.length > 1 ? '–' + (r.pages[r.pages.length - 1] + 1) : ''}` : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mut small">“Check” means give the chart a quick look after importing. “Keep as PDF” songs had no readable chords (scanned pages) and are added as PDFs.</p>
+        </>
+      )}
     </div>
   );
 }

@@ -15,3 +15,8 @@ alter table songs add column owner_email text;
 alter table songs add column linked_song_id uuid references songs(id) on delete set null;
 create index on songs(owner_email) where scope = 'personal';
 create index on songs(linked_song_id);
+
+-- Listen links
+alter table songs add column spotify_url text;
+alter table songs add column apple_url text;
+alter table songs add column youtube_url text;

@@ -5,6 +5,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const ME = { email: 'you@church.org', name: 'You', role: 'admin', userName: 'You' };
 const pdfs = new Map();
+window.__WS_DEMO = true; // the demo runs inside Claude, which can't show outside players
 
 function seed() {
   const s = (o) => ({ id: uid(), scope: 'shared', status: 'library', kind: 'chart', bpm: '', time_sig: '4/4', ccli_number: '', copyright: 'Public domain', created_by: ME.email, updated_at: new Date().toISOString(), ...o });
