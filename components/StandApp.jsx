@@ -1048,8 +1048,8 @@ function GuitarDiagram({ frets }) {
       {frets.map((f, s) => f < 0
         ? <text key={'m' + s} x={x(s)} y={top - 8} fontSize="10" textAnchor="middle" fill="currentColor">×</text>
         : f === 0 ? <circle key={'o' + s} cx={x(s)} cy={top - 11} r="3.2" fill="none" stroke="currentColor" /> : null)}
-      {barreFret && <rect x={x(bFrom) - 5} y={top + (barreFret - base + 0.5) * fh - 5} width={x(bTo) - x(bFrom) + 10} height="10" rx="5" className="dot" />}
-      {frets.map((f, s) => f > 0 && f !== barreFret ? <circle key={'d' + s} cx={x(s)} cy={top + (f - base + 0.5) * fh} r="5" className="dot" /> : null)}
+      {barreFret && <rect x={x(bFrom) - 5} y={top + (barreFret - base + 0.5) * fh - 5} width={x(bTo) - x(bFrom) + 10} height="10" rx="5" className="fdot" />}
+      {frets.map((f, s) => f > 0 && f !== barreFret ? <circle key={'d' + s} cx={x(s)} cy={top + (f - base + 0.5) * fh} r="5" className="fdot" /> : null)}
     </svg>
   );
 }

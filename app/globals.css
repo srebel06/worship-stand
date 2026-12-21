@@ -198,8 +198,8 @@ th { font-size: 13px; color: var(--mut); font-weight: 600; }
 .stage .cpcard { background: #101418; border-color: #262c34; color: #eef1f5; }
 .cpname { font-weight: 700; font-size: 18px; color: var(--red); }
 .stage .cpname { color: #f5b942; }
-.cpcard .dot { fill: var(--ink); }
-.stage .cpcard .dot { fill: #f5b942; }
+.cpcard .fdot { fill: var(--ink); }
+.stage .cpcard .fdot { fill: #f5b942; }
 .cpvar { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut); }
 .cpvar button { min-height: 30px; padding: 0 8px; }
 .cpnote { font-size: 12px; color: var(--mut); text-align: center; }
