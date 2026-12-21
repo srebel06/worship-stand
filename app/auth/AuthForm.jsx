@@ -14,6 +14,7 @@ export default function AuthForm({ mode, action }) {
         {up && (<label>Name<input name="name" required autoComplete="name" /></label>)}
         <label>Email<input name="email" type="email" required autoComplete="email" /></label>
         <label>Password<input name="password" type="password" required minLength={8} autoComplete={up ? 'new-password' : 'current-password'} /></label>
+        {!up && <p className="small fp"><Link href="/auth/forgot-password">Forgot password?</Link></p>}
         {state?.error && <p className="err">{state.error}</p>}
         <button className="pri" disabled={pending}>{pending ? 'One moment…' : up ? 'Create account' : 'Sign in'}</button>
         <p className="mut small">

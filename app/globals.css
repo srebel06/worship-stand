@@ -287,3 +287,6 @@ aside .search button { flex: none; }
   .meta, .ccli { color: #333 !important; }
   .capo { background: none; color: #000; border: 1px solid #000; }
 }
+
+.fp { margin: -6px 0 0; text-align: right; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
