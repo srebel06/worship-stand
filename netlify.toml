@@ -1,0 +1,6 @@
+# Netlify picks up Next.js automatically; this just pins the build.
+[build]
+  command = "npm run build"
+
+[build.environment]
+  NODE_VERSION = "22"

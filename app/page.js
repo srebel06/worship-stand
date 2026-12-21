@@ -1,10 +1,15 @@
 import { Suspense } from 'react';
+import { redirect } from 'next/navigation';
+import { auth } from '@/lib/auth/server';
 import { getMember } from '@/lib/guard';
 import { sql } from '@/lib/db';
 import { signOut } from './auth/actions';
 import StandApp from '@/components/StandApp';
 
 async function Gate() {
+  // Not signed in → the sign-in page (done here rather than in middleware so it runs the same on any host)
+  const { data } = await auth.getSession();
+  if (!data?.user) redirect('/auth/sign-in');
   const me = await getMember();
   if (!me) {
     return (
