@@ -7,7 +7,7 @@ const fixPaths = {
   setup(b) {
     b.onResolve({ filter: /^@\// }, (a) => { const base = path.resolve(a.path.replace(/^@\//, '')); for (const ext of ['', '.js', '.jsx']) { try { readFileSync(base + ext); return { path: base + ext }; } catch {} } return { path: base }; });
     b.onLoad({ filter: /(PdfChart\.jsx|pdfToChart\.js)$/ }, (a) => ({
-      contents: readFileSync(a.path, 'utf8').replaceAll("'/pdf.worker.min.mjs'", "new URL('pdf.worker.min.mjs', location.href).href").replaceAll("'/pdfjs/standard_fonts/'", "undefined").replaceAll("'/pdfjs/cmaps/'", "undefined"),
+      contents: readFileSync(a.path, 'utf8').replaceAll("'/pdf.worker.min.mjs'", "new URL('pdf.worker.min.mjs', location.href).href").replaceAll("'/pdfjs/standard_fonts/'", "undefined").replaceAll("'/pdfjs/cmaps/'", "undefined").replaceAll("'/words.txt'", "new URL('words.txt', location.href).href"),
       loader: a.path.endsWith('x') ? 'jsx' : 'js',
     }));
   },

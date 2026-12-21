@@ -17,6 +17,15 @@ export const PUT = guarded(async (req, { params }, me) => {
   if (!canModify(cur, me)) return json({ error: 'You can’t edit this song' }, 403);
   const b = await req.json();
 
+  // "Move to my library": a leader takes a team song out of the team library into their own.
+  if (cur.scope === 'shared' && b.moveToMine) {
+    if (!canEdit(me)) return json({ error: 'Leaders only' }, 403);
+    const [{ n }] = await sql`select count(*)::int as n from set_items where song_id = ${id}`;
+    if (n > 0) return json({ error: `This song is in ${n} setlist${n === 1 ? '' : 's'}. Remove it from ${n === 1 ? 'that set' : 'those sets'} first, or use Copy to my library.` }, 409);
+    await sql`update songs set scope='personal', owner_email=${me.email}, linked_song_id=null, status='library', updated_at=now() where id=${id}`;
+    return json({ ok: true });
+  }
+
   // "Share with team": a personal song becomes a shared request (or goes straight in for leaders).
   if (cur.scope === 'personal' && b.share) {
     const status = canEdit(me) ? 'library' : 'requested';

@@ -13,6 +13,9 @@ Shared chord charts, PDFs and setlists for the worship team. Next.js on Vercel, 
 - **Import**: drop in one big PDF (or many PDFs / SongSelect ChordPro files). Songs are split out, converted, and listed for review; duplicates are unchecked; each song keeps its original PDF pages.
 - **Sermon themes**: each song carries theme tags (Redemption, Forgiveness, God's Love, The Cross, Easter, Christmas, Hope, Faithfulness…). Filter the library by theme, tap a tag on any song, and pick a theme when building a setlist. New and imported songs get themes suggested from their lyrics; leaders can change them.
 - **Listen**: Spotify, Apple Music and YouTube buttons on every song (search by title, or an exact saved link). With a saved link the song plays on its page.
+- **Add to a setlist from the song list** (the + button) with a warning when the song was used within 3 weeks of that set; list badges show "used 2 wks ago" / "planned Dec 28".
+- **Move between libraries**: Copy to my library (anyone), Move to my library and Delete from team (leaders; delete warns when the song is in setlists).
+- **SongSelect**: every song links to a SongSelect search; songs with no chart explain how to download the ChordPro file and drop it into Import. (CCLI no longer accepts new API partners, so there is no direct login connection.)
 - **Setlists** with a key and capo for each song, drafts, and "Post to team".
 - **Lead / Follow** (off by default, turn on in Settings): a leader drives the set and everyone's screen follows.
 - **CCLI**: song number and copyright on each chart, license number in Settings, usage report with CSV download.

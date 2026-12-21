@@ -1,6 +1,6 @@
 // In-browser stand-in for the server API, so the real app screens run inside a Claude artifact.
 // Data lives in this browser (localStorage); PDFs live in memory for the session.
-const KEY = 'ws-demo-v2';
+const KEY = 'ws-demo-v3';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const ME = { email: 'you@church.org', name: 'You', role: 'admin', userName: 'You' };
@@ -16,10 +16,12 @@ function seed() {
     s({ title: 'Were You There', artist: 'Spiritual', tags: ['The Cross', 'Easter', "Christ's Work"], key: 'C', copyright: 'Traditional', body: `Intro:\n[C] | [F] [G] | [C] | [C]\n\nVerse 1:\nWere you [C]there when they [F]crucified [G]my [C]Lord?\nWere you [C/E]there when they [Am]crucified my [G]Lord?\n[C]Oh, [F]oh, [C]oh, [C/E]sometimes it [Am]causes me to [F]tremble, [Fm]tremble, [C]tremble.\nWere you [Am]there when they [G]crucified my [(C)]Lord?\n\nInterlude:\n[C] | [C] | [C] | [C] |\n\nVerse 2:\nWere you [Am]there when they [G]nailed him to the [F]tree?\nWere you [C/E]there when they [Am]nailed him to the [G]tree?\n[Am7]Oh, [F]oh, [C/E]oh, [Am]sometimes it [C/G]causes me to [F]tremble, [Fm]tremble, [C]tremble.\nWere you [Am]there when they [G]nailed him to the [C]tree? | [C] |\n\nOutro:\n[Am] [E7/G#] | [F] [C] | [Am] [E7/G#] | [F] [C/E] [Dm] | [C] |` }),
     s({ title: 'Be Thou My Vision', artist: 'Irish hymn', tags: ['Surrender', 'Prayer'], key: 'D', status: 'requested', requested_by: 'Sarah (bass)', request_note: 'Would fit the January series on wisdom', reference_url: 'https://www.youtube.com/results?search_query=be+thou+my+vision', body: `Verse 1:\n[D]Be thou my [G]vision, O [D]Lord of my [A]heart\n[Bm]Naught be all [G]else to me, [D]save that thou [A]art` }),
   ];
-  const set = { id: uid(), name: 'Sunday service', service_date: today(), notes: 'Full band', published: true, created_by: ME.email, updated_at: new Date().toISOString() };
+  const ago = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const set = { id: uid(), name: 'Sunday service', service_date: ago(10), notes: 'Full band', published: true, created_by: ME.email, updated_at: new Date().toISOString() };
   const items = [[2, 'A', 0], [1, 'D', 0], [3, 'D', 2], [0, 'A', 2]].map(([i, key, capo], position) => ({ id: uid(), set_id: set.id, song_id: songs[i].id, position, key, capo, notes: null }));
+  const next = { id: uid(), name: 'Next Sunday', service_date: ago(-4), notes: '', published: false, created_by: ME.email, updated_at: new Date().toISOString() };
   return {
-    songs, sets: [set], items,
+    songs, sets: [set, next], items,
     members: [{ email: ME.email, name: 'You', role: 'admin', added_at: new Date().toISOString() }, { email: 'sarah@church.org', name: 'Sarah', role: 'musician', added_at: new Date().toISOString() }],
     settings: { church_name: 'Demo Church', ccli_license: '1234567', live_enabled: false, slack_webhook: '' },
     live: null,
@@ -36,7 +38,7 @@ const visible = (s) => s.scope === 'shared' || s.owner_email === ME.email;
 
 async function handle(path, method, body) {
   let m;
-  if (path === '/api/songs' && method === 'GET') return ok(db.songs.filter(visible).filter((s) => s.status !== 'declined').sort((a, b) => a.title.localeCompare(b.title)).map(({ body, ...r }) => ({ ...r, tags: r.tags || [], capo: r.capo || 0, has_body: !!body, has_pdf: !!r.pdf_key })));
+  if (path === '/api/songs' && method === 'GET') return ok(db.songs.filter(visible).filter((s) => s.status !== 'declined').sort((a, b) => a.title.localeCompare(b.title)).map(({ body, ...r }) => ({ ...r, tags: r.tags || [], capo: r.capo || 0, has_body: !!body, has_pdf: !!r.pdf_key, set_count: db.items.filter((i) => i.song_id === r.id).length, recent_uses: db.items.filter((i) => i.song_id === r.id).map((i) => { const st = db.sets.find((x) => x.id === i.set_id); return st && st.service_date ? { date: st.service_date, set_id: st.id, name: st.name } : null; }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date)) })));
   if (path === '/api/songs' && method === 'POST') {
     const personal = body.scope === 'personal';
     const status = personal ? 'library' : body.status === 'requested' ? 'requested' : 'library';
@@ -54,6 +56,11 @@ async function handle(path, method, body) {
     if (i < 0) return ok({ error: 'Not found' }, 404);
     if (method === 'GET') return ok(db.songs[i]);
     if (method === 'DELETE') { db.songs.splice(i, 1); db.items = db.items.filter((x) => x.song_id !== m[1]); save(); return ok({ ok: true }); }
+    if (body.moveToMine) {
+      const n = db.items.filter((x) => x.song_id === m[1]).length;
+      if (n) return ok({ error: `This song is in ${n} setlist${n === 1 ? '' : 's'}. Remove it from ${n === 1 ? 'that set' : 'those sets'} first, or use Copy to my library.` }, 409);
+      Object.assign(db.songs[i], { scope: 'personal', owner_email: ME.email, linked_song_id: null, status: 'library' }); save(); return ok({ ok: true });
+    }
     if (body.share) { Object.assign(db.songs[i], { scope: 'shared', owner_email: null, linked_song_id: null, status: 'library' }); save(); return ok({ ok: true, status: 'library' }); }
     const { id, scope, owner_email, linked_song_id, created_by, ...rest } = body;
     Object.assign(db.songs[i], rest, { updated_at: new Date().toISOString() }); save();

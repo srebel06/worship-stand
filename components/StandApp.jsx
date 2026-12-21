@@ -51,6 +51,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const [q, setQ] = useState('');
   const [libScope, setLibScope] = useState('team'); // 'team' | 'mine'
   const [tagFilter, setTagFilter] = useState(''); // sermon theme filter for the library
+  const [picker, setPicker] = useState(null); // { song } while choosing a setlist to add it to
   const [useMine, setUseMine] = useState({}); // team songId -> true/false: show my version in sets
   const [toast, setToast] = useState('');
   const [online, setOnline] = useState(true);
@@ -251,7 +252,23 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
       say('Team version updated from your copy');
     } catch (e) { say(e.message); }
   };
-  const openSong = (id, scope) => { setLibScope(scope); setTab('library'); setSongId(id); };
+  const moveToMine = async (song) => {
+    try {
+      await api('/api/songs/' + song.id, { method: 'PUT', body: { moveToMine: true } });
+      setSongCache((c) => { const n = { ...c }; delete n[song.id]; return n; });
+      await loadSongs();
+      setLibScope('mine'); setTagFilter(''); setSongId(song.id);
+      say('Moved to My library — the team no longer sees it');
+    } catch (e) { say(e.message); }
+  };
+  const deleteTeamSong = async (song) => {
+    try {
+      await api('/api/songs/' + song.id, { method: 'DELETE' });
+      setSongId(null); await loadSongs(); await loadSets();
+      say(`Deleted “${song.title}” from the team library`);
+    } catch (e) { say(e.message); }
+  };
+  const openSong = (id, scope) => { setLibScope(scope); setTagFilter(''); setTab('library'); setSongId(id); };
   const shareWithTeam = async (id) => {
     try {
       const r = await api('/api/songs/' + id, { method: 'PUT', body: { share: true } });
@@ -297,7 +314,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const ql = q.toLowerCase();
   const pool = tab === 'new' ? requests : libScope === 'mine' ? mySongs : library;
   const tagCounts = useMemo(() => { const c = {}; pool.forEach((s) => (s.tags || []).forEach((t) => { c[t] = (c[t] || 0) + 1; })); return Object.entries(c).sort((a, b) => b[1] - a[1]); }, [pool]);
-  const filtered = pool.filter((s) => (!tagFilter || (s.tags || []).includes(tagFilter)) && (!ql || `${s.title} ${s.artist || ''} ${s.ccli_number || ''} ${(s.tags || []).join(' ')}`.toLowerCase().includes(ql)));
+  const filtered = pool.filter((s) => (!tagFilter || (tagFilter === '__missing' ? !s.has_body && !s.has_pdf : (s.tags || []).includes(tagFilter))) && (!ql || `${s.title} ${s.artist || ''} ${s.ccli_number || ''} ${(s.tags || []).join(' ')}`.toLowerCase().includes(ql)));
 
   const detailOpen = !!draft || (tab === 'sets' ? !!setData : (tab === 'library' || tab === 'new') ? !!songId : true);
   const listTab = ['library', 'new', 'sets'].includes(tab);
@@ -335,13 +352,14 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
           <aside>
             {tab === 'library' && (
               <div className="seg-toggle" role="group" aria-label="Which library" style={{ padding: '12px 12px 0' }}>
-                <button style={{ flex: 1 }} className={libScope === 'team' ? 'on' : ''} onClick={() => { setLibScope('team'); setSongId(null); }}>Team</button>
-                <button style={{ flex: 1 }} className={libScope === 'mine' ? 'on' : ''} onClick={() => { setLibScope('mine'); setSongId(null); }}>Mine{mySongs.length > 0 && ` (${mySongs.length})`}</button>
+                <button style={{ flex: 1 }} className={libScope === 'team' ? 'on' : ''} onClick={() => { setLibScope('team'); setSongId(null); setTagFilter(''); }}>Team</button>
+                <button style={{ flex: 1 }} className={libScope === 'mine' ? 'on' : ''} onClick={() => { setLibScope('mine'); setSongId(null); setTagFilter(''); }}>Mine{mySongs.length > 0 && ` (${mySongs.length})`}</button>
               </div>
             )}
             {tab !== 'sets' && tagCounts.length > 0 && (
               <div className="tagbar" role="group" aria-label="Filter by theme">
                 <button className={!tagFilter ? 'on' : ''} onClick={() => setTagFilter('')}>All themes</button>
+                {tab === 'library' && libScope === 'team' && pool.some((s) => !s.has_body && !s.has_pdf) && <button className={tagFilter === '__missing' ? 'on' : ''} onClick={() => setTagFilter(tagFilter === '__missing' ? '' : '__missing')}>Chart missing <span>{pool.filter((s) => !s.has_body && !s.has_pdf).length}</span></button>}
                 {tagCounts.map(([t, n]) => <button key={t} className={tagFilter === t ? 'on' : ''} onClick={() => setTagFilter(tagFilter === t ? '' : t)}>{t} <span>{n}</span></button>)}
               </div>
             )}
@@ -365,10 +383,11 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                 <button className={'item' + (s.id === songId && !draft ? ' sel' : '')} onClick={() => { setSongId(s.id); setDraft(null); }}>
                   <span>
                     <span className="t">{s.title}{s.kind === 'pdf' && <span className="tag">PDF</span>}</span>
-                    <span className="s">{tab === 'new' ? `Requested by ${s.requested_by || 'team'}` : s.linked_song_id ? 'My version of a team song' : s.artist || ''}{!s.has_body && !s.has_pdf && tab !== 'new' ? ' · chart missing' : ''}</span>
+                    <span className="s">{tab === 'new' ? `Requested by ${s.requested_by || 'team'}` : s.linked_song_id ? 'My version of a team song' : s.artist || ''}{!s.has_body && !s.has_pdf && tab !== 'new' ? ' · chart missing' : ''}{recentLabel(s) && <em className="used"> · {recentLabel(s)}</em>}</span>
                   </span>
                   <span className="k">{transposeKey(s.key, s.capo || 0)}{s.capo ? <small> c{s.capo}</small> : null}</span>
                 </button>
+                {tab === 'library' && libScope === 'team' && leader && <button className="plus" aria-label={`Add ${s.title} to a setlist`} title="Add to a setlist" onClick={() => setPicker({ song: s })}>+</button>}
                 {tab === 'new' && leader && <button className="approve" title="Add to team library" aria-label={`Add ${s.title} to the team library`} onClick={() => setStatus(s.id, 'library')}>✓ Add</button>}
                 </div>
               ))}
@@ -424,6 +443,8 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                     actions={!current.inSet && (
                       <SongActions song={song} songs={songs} me={me} leader={leader}
                         onCopy={() => copyToMine(song)} onShare={() => shareWithTeam(song.id)} onUpdateTeam={() => updateTeamVersion(song)}
+                        onMove={() => moveToMine(song)} onDelete={() => deleteTeamSong(song)} listEntry={songs.find((x) => x.id === song.id)}
+                        onAddToSet={() => setPicker({ song: songs.find((x) => x.id === song.id) || song })}
                         onOpen={openSong} onApprove={() => setStatus(song.id, 'library')} onDecline={() => setStatus(song.id, 'declined')} />
                     )} />
                 </div>
@@ -441,6 +462,8 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
             : <Welcome tab={tab} leader={leader} />}
         </main>
       </div>
+      {picker && <SetPicker song={picker.song} sets={sets} say={say} onClose={() => setPicker(null)}
+        onAdded={(setId) => { setPicker(null); loadSets(); loadSongs(); if (setData?.id === setId) openSet(setId, setMode, idx); }} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
@@ -524,9 +547,9 @@ function SongView({ song, current, prefs, settings, showPdf, onChord, actions, o
       {actions}
       <Listen song={song} />
       {song.kind === 'pdf' || showPdf ? (
-        song.pdf_key ? <PdfChart url={`/api/songs/${song.id}/pdf`} semis={semis} displayKey={shown} nashville={prefs.nash} zoom={prefs.zoom} showOriginal={prefs.orig} /> : <p className="hint">This song’s chart hasn’t been added yet. A leader can tap <b>Edit</b> to paste the chart or upload its PDF, or drop the PDF into <b>Import</b>.</p>
+        song.pdf_key ? <PdfChart url={`/api/songs/${song.id}/pdf`} semis={semis} displayKey={shown} nashville={prefs.nash} zoom={prefs.zoom} showOriginal={prefs.orig} /> : <MissingChart song={song} />
       ) : (
-        <ChartBody body={song.body} semis={semis} keyName={shown} prefs={prefs} onChord={onChord} />
+        song.body ? <ChartBody body={song.body} semis={semis} keyName={shown} prefs={prefs} onChord={onChord} /> : <MissingChart song={song} />
       )}
       {prefs.chords && song.kind === 'chart' && !showPdf && (
         <ChordPanel names={chordsInBody(song.body, (c) => transposeChord(c, semis, shown, false))} capo={current.capo} />
@@ -732,7 +755,7 @@ function SetEditor({ setData, setSetData, songs, leader, say, onBack, onPlay, on
           ))}
           {items.length === 0 && <p className="hint">No songs yet.</p>}
         </div>
-        {leader && <AddToSet songs={songs} items={items} onAdd={(s) => upd({ items: [...items, { song_id: s.id, title: s.title, song_key: s.key, key: transposeKey(s.key, s.capo || 0), capo: s.capo || 0, kind: s.kind }] })} />}
+        {leader && <AddToSet songs={songs} items={items} setDate={String(setData.service_date || '').slice(0, 10)} setId={setData.id} onAdd={(s) => upd({ items: [...items, { song_id: s.id, title: s.title, song_key: s.key, key: transposeKey(s.key, s.capo || 0), capo: s.capo || 0, kind: s.kind }] })} />}
       </div>
     </>
   );
@@ -948,12 +971,17 @@ function BulkImport({ say, existing, onDone }) {
   );
 }
 
-function SongActions({ song, songs, me, leader, onCopy, onShare, onUpdateTeam, onOpen, onApprove, onDecline }) {
+function SongActions({ song, songs, me, leader, onCopy, onShare, onUpdateTeam, onOpen, onApprove, onDecline, onMove, onDelete, listEntry, onAddToSet }) {
+  const [confirm, setConfirm] = useState('');
+  useEffect(() => setConfirm(''), [song.id]);
+  const inSets = listEntry?.set_count || 0;
   const myCopy = song.scope === 'shared' ? songs.find((x) => x.scope === 'personal' && x.linked_song_id === song.id) : null;
   const team = song.scope === 'personal' && song.linked_song_id ? songs.find((x) => x.id === song.linked_song_id) : null;
   return (
     <div className="actions">
+      <a className="lbtn ss" href={songSelectUrl(song)} target="_blank" rel="noreferrer" title="Open this song in SongSelect">SongSelect</a>
       <span className={'where ' + song.scope}>{song.scope === 'personal' ? 'My library' : song.status === 'requested' ? 'New song request' : 'Team library'}</span>
+      {song.scope === 'shared' && song.status === 'library' && leader && <button className="pri" onClick={onAddToSet}>Add to setlist</button>}
       {song.scope === 'shared' && song.status === 'requested' && leader && <><button className="pri" onClick={onApprove}>Add to team library</button><button onClick={onDecline}>Decline</button></>}
       {song.scope === 'shared' && song.status === 'library' && (myCopy
         ? <button onClick={() => onOpen(myCopy.id, 'mine')}>Open my copy</button>
@@ -962,6 +990,16 @@ function SongActions({ song, songs, me, leader, onCopy, onShare, onUpdateTeam, o
       {song.scope === 'personal' && !song.linked_song_id && <button onClick={onShare}>{leader ? 'Move to team library' : 'Suggest to team'}</button>}
       {team && <button onClick={() => onOpen(team.id, 'team')}>Open team version</button>}
       {team && leader && <button onClick={onUpdateTeam} title="Replace the team’s chart with your copy">Update team version</button>}
+      {song.scope === 'shared' && song.status === 'library' && leader && !myCopy && (
+        <button onClick={() => (inSets ? onMove() : confirm === 'move' ? onMove() : setConfirm('move'))} title="Take it out of the team library and keep it as your own">
+          {confirm === 'move' ? 'Tap again: team won’t see it' : 'Move to my library'}
+        </button>
+      )}
+      {song.scope === 'shared' && leader && (
+        <button className={confirm === 'delete' ? 'pri' : ''} onClick={() => (confirm === 'delete' ? onDelete() : setConfirm('delete'))}>
+          {confirm === 'delete' ? (inSets ? `Tap again: also removes it from ${inSets} setlist${inSets === 1 ? '' : 's'}` : 'Tap again to delete for everyone') : 'Delete from team'}
+        </button>
+      )}
     </div>
   );
 }
@@ -1121,7 +1159,7 @@ function PianoDiagram({ name }) {
 }
 
 // Add songs to a set, optionally narrowed to a sermon theme.
-function AddToSet({ songs, items, onAdd }) {
+function AddToSet({ songs, items, onAdd, setDate, setId }) {
   const [theme, setTheme] = useState('');
   const counts = useMemo(() => { const c = {}; songs.forEach((s) => (s.tags || []).forEach((t) => { c[t] = (c[t] || 0) + 1; })); return Object.entries(c).sort((a, b) => a[0].localeCompare(b[0])); }, [songs]);
   const inSet = new Set(items.map((i) => i.song_id));
@@ -1135,14 +1173,121 @@ function AddToSet({ songs, items, onAdd }) {
       {theme ? (
         <div className="suggest">
           <span className="mut small">{list.length} songs about {theme} — tap to add</span>
-          <div className="tags">{list.map((s) => <button key={s.id} className={'tagchip' + (inSet.has(s.id) ? ' on' : '')} onClick={() => !inSet.has(s.id) && onAdd(s)}>{inSet.has(s.id) ? '✓ ' : '+ '}{s.title}</button>)}</div>
+          <div className="tags">{list.map((s) => { const near = usesNear(s, setDate, setId); return <button key={s.id} className={'tagchip' + (inSet.has(s.id) ? ' on' : '') + (near.length ? ' warn' : '')} title={near.length ? nearText(near, setDate) : ''} onClick={() => !inSet.has(s.id) && onAdd(s)}>{inSet.has(s.id) ? '✓ ' : '+ '}{s.title}{near.length ? ' ⚠' : ''}</button>; })}</div>
+          {list.some((s) => usesNear(s, setDate, setId).length) && <span className="mut small">⚠ = used within 3 weeks of this set’s date</span>}
         </div>
       ) : (
         <select value="" aria-label="Add a song" onChange={(e) => { const s = songs.find((x) => x.id === e.target.value); if (s) onAdd(s); }}>
           <option value="">Add a song from the library…</option>
-          {list.map((s) => <option key={s.id} value={s.id}>{s.title} ({transposeKey(s.key, s.capo || 0)}{s.capo ? `, capo ${s.capo}` : ''})</option>)}
+          {list.map((s) => { const near = usesNear(s, setDate, setId); return <option key={s.id} value={s.id}>{near.length ? '⚠ ' : ''}{s.title} ({transposeKey(s.key, s.capo || 0)}{s.capo ? `, capo ${s.capo}` : ''}){near.length ? ` — ${nearText(near, setDate)}` : ''}</option>; })}
         </select>
       )}
+    </div>
+  );
+}
+
+// SongSelect has no open connection for new apps, so: search it for this song, download, drop it back in.
+export const songSelectUrl = (song) => `https://songselect.ccli.com/search/results?search=${encodeURIComponent(song.ccli_number || song.title.replace(/\s*\(.*?\)\s*/g, ' ').trim())}`;
+
+function MissingChart({ song }) {
+  return (
+    <div className="missing">
+      <h3>No chart yet</h3>
+      <p>Get it from SongSelect with your church’s CCLI account, then bring it back here:</p>
+      <ol>
+        <li><a href={songSelectUrl(song)} target="_blank" rel="noreferrer">Find “{song.title.replace(/\s*\(.*?\)\s*/g, ' ').trim()}” on SongSelect</a></li>
+        <li>On the song, download the <b>ChordPro</b> file (best: transposes exactly) or the chord chart PDF.</li>
+        <li>A leader opens <b>Import</b> and drops the file in. It fills in this song and keeps its key, capo and themes. Or tap <b>Edit</b> and paste the ChordPro text.</li>
+      </ol>
+    </div>
+  );
+}
+
+// ---- "Used recently" checks: a song used within 3 weeks (either side) of a set's date ----
+const dayNum = (d) => { const [y, m, dd] = String(d).slice(0, 10).split('-').map(Number); return Math.round(new Date(y, m - 1, dd).getTime() / 86400000); };
+const todayNum = () => { const t = new Date(); return Math.round(new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime() / 86400000); };
+export function usesNear(song, date, excludeSetId, days = 21) {
+  if (!song || !date) return [];
+  const target = dayNum(date);
+  return (song.recent_uses || []).filter((u) => u.set_id !== excludeSetId && Math.abs(dayNum(u.date) - target) <= days);
+}
+const shortDate = (d) => { const [y, m, dd] = String(d).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+export function nearText(uses, date) {
+  const t = dayNum(date);
+  return uses.map((u) => { const diff = dayNum(u.date) - t; const w = Math.abs(diff); const span = w === 0 ? 'same day' : w < 7 ? `${w} day${w === 1 ? '' : 's'}` : `${Math.round(w / 7)} wk${Math.round(w / 7) === 1 ? '' : 's'}`; return `${diff < 0 ? 'used' : 'also planned'} ${shortDate(u.date)} (${u.name}${w ? `, ${span} ${diff < 0 ? 'before' : 'after'}` : ''})`; }).join('; ');
+}
+// Shown in the song list: played recently or coming up soon.
+function recentLabel(s) {
+  const t = todayNum();
+  const uses = (s.recent_uses || []).map((u) => ({ ...u, d: dayNum(u.date) - t }));
+  const past = uses.filter((u) => u.d <= 0 && u.d >= -21).sort((a, b) => b.d - a.d)[0];
+  const next = uses.filter((u) => u.d > 0 && u.d <= 21).sort((a, b) => a.d - b.d)[0];
+  if (next) return `planned ${shortDate(next.date)}`;
+  if (past) return past.d === 0 ? 'used today' : past.d > -7 ? `used ${-past.d} day${past.d === -1 ? '' : 's'} ago` : `used ${Math.round(-past.d / 7)} wk${Math.round(-past.d / 7) === 1 ? '' : 's'} ago`;
+  return '';
+}
+
+// Pick a setlist for a song from the library; warns if it's been used within 3 weeks of that set.
+function SetPicker({ song, sets, say, onClose, onAdded }) {
+  const [warnFor, setWarnFor] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [newName, setNewName] = useState('');
+  const t = todayNum();
+  const upcoming = sets.filter((s) => !s.service_date || dayNum(s.service_date) >= t - 1).sort((a, b) => String(a.service_date || '9').localeCompare(String(b.service_date || '9')));
+  const add = async (set, force) => {
+    const near = usesNear(song, set.service_date, set.id);
+    if (near.length && !force) { setWarnFor({ set, near }); return; }
+    setBusy(true);
+    try {
+      const full = await api('/api/sets/' + set.id);
+      if (full.items.some((i) => i.song_id === song.id)) { say(`Already in ${full.name}`); setBusy(false); onClose(); return; }
+      const items = [...full.items, { song_id: song.id, key: transposeKey(song.key, song.capo || 0), capo: song.capo || 0 }];
+      await api('/api/sets/' + set.id, { method: 'PUT', body: { ...full, items } });
+      say(`Added “${song.title}” to ${full.name}`);
+      onAdded(set.id);
+    } catch (e) { say(e.message); setBusy(false); }
+  };
+  const createAndAdd = async () => {
+    try {
+      const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7)); // next Sunday
+      const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const r = await api('/api/sets', { method: 'POST', body: { name: newName.trim() || 'Sunday service', service_date: date } });
+      await add({ id: r.id, name: newName.trim() || 'Sunday service', service_date: date }, false);
+    } catch (e) { say(e.message); }
+  };
+  return (
+    <div className="modalbg" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Add ${song.title} to a setlist`} onClick={(e) => e.stopPropagation()}>
+        {warnFor ? (
+          <>
+            <h3>Used recently</h3>
+            <p><b>{song.title}</b> was {nearText(warnFor.near, warnFor.set.service_date)}.</p>
+            <p className="mut small">Adding it to <b>{warnFor.set.name}</b> ({fmtDate(warnFor.set.service_date)}) would repeat it within 3 weeks.</p>
+            <div className="grp" style={{ justifyContent: 'flex-end' }}>
+              <button onClick={() => setWarnFor(null)}>Pick another set</button>
+              <button className="pri" disabled={busy} onClick={() => add(warnFor.set, true)}>Add anyway</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h3>Add “{song.title}” to…</h3>
+            <div className="setpick">
+              {upcoming.map((s) => { const near = usesNear(song, s.service_date, s.id); return (
+                <button key={s.id} disabled={busy} onClick={() => add(s)}>
+                  <span><b>{s.name}</b><span className="mut small"> · {fmtDate(s.service_date)} · {s.songs} songs</span></span>
+                  {near.length > 0 && <span className="warnline">⚠ {nearText(near, s.service_date)}</span>}
+                </button>
+              ); })}
+              {!upcoming.length && <p className="mut small">No upcoming setlists yet.</p>}
+            </div>
+            <div className="grp">
+              <input placeholder="New set for next Sunday" value={newName} onChange={(e) => setNewName(e.target.value)} />
+              <button disabled={busy} onClick={createAndAdd}>Create &amp; add</button>
+            </div>
+            <div className="grp" style={{ justifyContent: 'flex-end' }}><button onClick={onClose}>Cancel</button></div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

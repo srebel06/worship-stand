@@ -6,7 +6,11 @@ import { link, cleanTags, cleanCapo } from '@/lib/links';
 export const GET = guarded(async (req, ctx, me) => {
   const rows = await sql`
     select id, title, artist, ccli_number, copyright, key, bpm, time_sig, kind, pdf_name, status, requested_by, request_note, reference_url,
-           scope, linked_song_id, tags, capo, (body is not null and body <> '') as has_body, (pdf_key is not null) as has_pdf, updated_at
+           scope, linked_song_id, tags, capo, (body is not null and body <> '') as has_body, (pdf_key is not null) as has_pdf, updated_at,
+           (select count(*)::int from set_items i where i.song_id = songs.id) as set_count,
+           coalesce((select json_agg(json_build_object('date', st.service_date, 'set_id', st.id, 'name', st.name) order by st.service_date)
+                     from set_items i join sets st on st.id = i.set_id
+                     where i.song_id = songs.id and st.service_date between current_date - 60 and current_date + 120), '[]') as recent_uses
     from songs
     where (scope = 'shared' and (status <> 'declined' or updated_at > now() - interval '30 days'))
        or (scope = 'personal' and owner_email = ${me.email})
