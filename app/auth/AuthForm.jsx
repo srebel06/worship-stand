@@ -18,7 +18,7 @@ export default function AuthForm({ mode, action }) {
         {state?.error && <p className="err">{state.error}</p>}
         <button className="pri" disabled={pending}>{pending ? 'One moment…' : up ? 'Create account' : 'Sign in'}</button>
         <p className="mut small">
-          {up ? <>Already have an account? <Link href="/auth/sign-in">Sign in</Link></> : <>First time here? <Link href="/auth/sign-up">Create an account</Link></>}
+          {up ? <>Already have an account? <Link href="/auth/sign-in">Sign in</Link></> : <>First time here? <Link href="/auth/forgot-password?setup=1">Set up your account</Link></>}
         </p>
       </form>
     </main>

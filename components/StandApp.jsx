@@ -769,7 +769,13 @@ function Team({ say, me }) {
   useEffect(() => { load(); }, []); // eslint-disable-line
   const add = async (e) => {
     e.preventDefault();
-    try { await api('/api/members', { method: 'POST', body: form }); setForm({ email: '', name: '', role: 'musician' }); load(); say('Added — they can now create an account with that email'); } catch (x) { say(x.message); }
+    try {
+      const r = await api('/api/members', { method: 'POST', body: form });
+      setForm({ email: '', name: '', role: 'musician' }); load();
+      say(r?.account === 'ready'
+        ? 'Added. Tell them to open the site, tap "Set up your account", and use this email.'
+        : 'Added to the team, but their sign-in account could not be created yet. Ask Brandon to check the NEON_API_KEY setting.');
+    } catch (x) { say(x.message); }
   };
   return (
     <div className="form">
