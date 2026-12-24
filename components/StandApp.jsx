@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PdfChart from './PdfChart';
 import { pdfToChart } from '@/lib/pdfToChart';
 import { splitPdf, slicePdf, readTextChart, normTitle } from '@/lib/bulkImport';
@@ -55,7 +55,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const [useMine, setUseMine] = useState({}); // team songId -> true/false: show my version in sets
   const [toast, setToast] = useState('');
   const [online, setOnline] = useState(true);
-  const [prefs, setPrefs] = useState({ fs: 18, two: true, nash: false, lyr: false, speed: 30, zoom: 1, stage: true, chords: false, inst: 'guitar', click: true });
+  const [prefs, setPrefs] = useState({ fit: true, fs: 18, two: true, nash: false, lyr: false, speed: 30, zoom: 1, stage: true, chords: false, inst: 'guitar', click: true });
   const [showPdf, setShowPdf] = useState(false);
   const [focus, setFocus] = useState(false); // chart only: hides header, list and toolbar
   const [lead, setLead] = useState(false);
@@ -506,6 +506,7 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
         </select>
       </div>
       {song.kind === 'chart' && <button className={prefs.chords ? 'on' : ''} onClick={() => p({ chords: !prefs.chords })} title="Show how to play each chord">Chords</button>}
+      {!isPdf && <button className={prefs.fit ? 'on' : ''} onClick={() => p({ fit: !prefs.fit })} title="Shrink or grow the chart so the whole song fits on the screen">Fit</button>}
       <Metronome key={song.id} bpm={metro?.bpm} timeSig={song.time_sig} click={prefs.click} setClick={(v) => p({ click: v })} />
       <button className="iconBtn" onClick={onFocus} aria-label="Focus mode — chart only" title="Focus mode">⛶</button>
       <button className={'moreBtn' + (more ? ' on' : '')} onClick={() => setMore(!more)} aria-expanded={more}>{more ? 'Less' : 'More'}</button>
@@ -513,10 +514,10 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
         <button className={prefs.nash ? 'on' : ''} onClick={() => p({ nash: !prefs.nash })}>1-4-5</button>
         {!isPdf && <button className={prefs.lyr ? 'on' : ''} onClick={() => p({ lyr: !prefs.lyr })}>Lyrics only</button>}
         <div className="grp">
-          <button aria-label="Smaller" onClick={() => isPdf ? p({ zoom: Math.max(0.6, +(prefs.zoom - 0.1).toFixed(1)) }) : p({ fs: Math.max(12, prefs.fs - 2) })}>A−</button>
-          <button aria-label="Bigger" onClick={() => isPdf ? p({ zoom: Math.min(2, +(prefs.zoom + 0.1).toFixed(1)) }) : p({ fs: Math.min(44, prefs.fs + 2) })}>A+</button>
+          <button aria-label="Smaller" onClick={() => isPdf ? p({ zoom: Math.max(0.6, +(prefs.zoom - 0.1).toFixed(1)) }) : p({ fit: false, fs: Math.max(12, (prefs.fitFs || prefs.fs) - 2) })}>A−</button>
+          <button aria-label="Bigger" onClick={() => isPdf ? p({ zoom: Math.min(2, +(prefs.zoom + 0.1).toFixed(1)) }) : p({ fit: false, fs: Math.min(44, (prefs.fitFs || prefs.fs) + 2) })}>A+</button>
         </div>
-        {!isPdf && <button className={prefs.two ? 'on' : ''} onClick={() => p({ two: !prefs.two })} title="Flow into as many columns as fit">Columns</button>}
+        {!isPdf && <button className={prefs.two && !prefs.fit ? 'on' : ''} disabled={prefs.fit} onClick={() => p({ two: !prefs.two })} title="Flow into as many columns as fit">Columns</button>}
         {isPdf && song.kind === 'pdf' && <button className={prefs.orig ? 'on' : ''} onClick={() => p({ orig: !prefs.orig })}>Original</button>}
         <div className="grp">
           <button className={scrolling ? 'on' : ''} onClick={() => setScrolling(!scrolling)}>{scrolling ? 'Stop' : 'Scroll'}</button>
@@ -534,18 +535,40 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
 function SongView({ song, current, prefs, settings, showPdf, onChord, actions, onTag }) {
   const shown = shapeKey(current.key, current.capo); // the key the player reads
   const semis = semisBetween(song.key, shown);
-  return (
+  const compact = prefs.fit && song.kind === 'chart' && !showPdf && !!song.body;
+  const metaRow = (
+    <div className="meta">
+      <span>Key <b>{current.key}</b>{current.key !== song.key && ` (written in ${song.key})`}</span>
+      {current.capo > 0 && <span className="capo">Capo {current.capo} · {shown} shapes</span>}
+      {song.bpm && <span><b>{song.bpm}</b> bpm</span>}
+      {song.time_sig && <span><b>{song.time_sig}</b></span>}
+    </div>
+  );
+  const extras = (
     <>
-      <div className="songh"><h2>{song.title}</h2>{song.artist && <div className="writers">{song.artist}</div>}</div>
-      <div className="meta">
-        <span>Key <b>{current.key}</b>{current.key !== song.key && ` (written in ${song.key})`}</span>
-        {current.capo > 0 && <span className="capo">Capo {current.capo} · {shown} shapes</span>}
-        {song.bpm && <span><b>{song.bpm}</b> bpm</span>}
-        {song.time_sig && <span><b>{song.time_sig}</b></span>}
-      </div>
       {(song.tags || []).length > 0 && <div className="tags">{song.tags.map((t) => <button key={t} className="tagchip" onClick={() => onTag?.(t)} title={`All songs about ${t}`}>{t}</button>)}</div>}
       {actions}
       <Listen song={song} />
+    </>
+  );
+  return (
+    <>
+      {compact ? (
+        <>
+          <div className="songh compact">
+            <h2>{song.title}</h2>
+            {song.artist && <span className="writers">{song.artist}</span>}
+            {metaRow}
+          </div>
+          <details className="songmore"><summary>Song info</summary>{extras}</details>
+        </>
+      ) : (
+        <>
+          <div className="songh"><h2>{song.title}</h2>{song.artist && <div className="writers">{song.artist}</div>}</div>
+          {metaRow}
+          {extras}
+        </>
+      )}
       {song.kind === 'pdf' || showPdf ? (
         song.pdf_key ? <PdfChart url={`/api/songs/${song.id}/pdf`} semis={semis} displayKey={shown} nashville={prefs.nash} zoom={prefs.zoom} showOriginal={prefs.orig} /> : <MissingChart song={song} />
       ) : (
@@ -565,10 +588,66 @@ function SongView({ song, current, prefs, settings, showPdf, onChord, actions, o
   );
 }
 
+// Fit to page: find the largest text size and the column count (1-4) that show the whole song
+// in the space left on screen, and redo it whenever the screen, song, key or view changes.
+function useFitToPage(ref, on, deps) {
+  const [fit, setFit] = useState(null); // { fs, cols, h } or null when off / can't fit
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!on || !el) { setFit(null); return; }
+    const pane = el.closest('.scrollpane');
+    if (!pane) return;
+    let raf = 0;
+    const measure = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const paneBox = pane.getBoundingClientRect();
+        const top = el.getBoundingClientRect().top - paneBox.top + pane.scrollTop;
+        const padB = parseFloat(getComputedStyle(pane).paddingTop) || 16;
+        const H = Math.floor(pane.clientHeight - top - padB);
+        const W = el.clientWidth;
+        if (H < 160 || W < 200) { setFit(null); return; }
+        const st = el.style, prev = { h: st.height, cc: st.columnCount, fs: st.getPropertyValue('--fs'), cf: st.columnFill };
+        st.height = H + 'px'; st.columnFill = 'auto';
+        const fits = () => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= H + 1;
+        const maxCols = Math.max(1, Math.min(4, Math.floor(W / 220)));
+        let best = null;
+        for (let c = 1; c <= maxCols; c++) {
+          st.columnCount = String(c);
+          let lo = 10, hi = 44, ok = 0;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            st.setProperty('--fs', mid + 'px');
+            if (fits()) { ok = mid; lo = mid + 1; } else hi = mid - 1;
+          }
+          // Bigger text wins; a second column must earn at least 2px to be worth splitting the song.
+          if (ok && (!best || ok >= best.fs + (c > best.cols ? 2 : 0))) best = { fs: ok, cols: c, h: H };
+        }
+        st.height = prev.h; st.columnCount = prev.cc; st.columnFill = prev.cf;
+        if (prev.fs) st.setProperty('--fs', prev.fs); else st.removeProperty('--fs');
+        setFit(best);
+      });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(pane);
+    window.addEventListener('orientationchange', measure);
+    if (document.fonts?.ready) document.fonts.ready.then(measure);
+    pane.classList.add('fitting');
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('orientationchange', measure); pane.classList.remove('fitting'); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, ...deps]);
+  return fit;
+}
+
 function ChartBody({ body, semis, keyName, prefs, onChord }) {
   const sections = useMemo(() => parseChart(body), [body]);
+  const ref = useRef(null);
+  const fit = useFitToPage(ref, prefs.fit, [body, semis, keyName, prefs.lyr, prefs.nash, prefs.chords]);
+  const style = fit ? { '--fs': fit.fs + 'px', height: fit.h + 'px', columnCount: fit.cols, columnFill: 'auto' } : { '--fs': prefs.fs + 'px' };
+  const cls = 'sheet' + (fit ? ' fit' : prefs.two || prefs.fit ? ' two' : '') + (prefs.lyr ? ' lyr' : '');
   return (
-    <div className={'sheet' + (prefs.two ? ' two' : '') + (prefs.lyr ? ' lyr' : '')} style={{ '--fs': prefs.fs + 'px' }}>
+    <div ref={ref} className={cls} style={style}>
       {sections.map((s, i) => (
         <div className="sec" key={i}>
           {s.label && <h3>{s.label}</h3>}

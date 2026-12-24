@@ -83,6 +83,8 @@ main.detail { display: flex; flex-direction: column; min-height: 0; }
 .sheet { font-size: var(--fs, 22px); }
 .sheet.two { columns: auto 20em; column-gap: clamp(24px, 4vw, 56px); column-rule: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 .sec { break-inside: avoid; margin: 0 0 1.1em; }
+.sheet.fit { overflow: hidden; column-gap: clamp(20px, 3vw, 48px); column-rule: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.scrollpane.fitting { padding-bottom: clamp(14px, 3vw, 32px); }
 .sec h3 { font-size: .72em; font-weight: 700; color: var(--blue); margin: 0 0 .3em; }
 .ln { white-space: pre-wrap; line-height: 1.25; margin: 0 0 .35em; }
 .seg { display: inline-flex; flex-direction: column; vertical-align: bottom; }
@@ -297,3 +299,22 @@ aside .search button { flex: none; }
 
 .fp { margin: -6px 0 0; text-align: right; }
 .linkish { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+
+/* Fit-to-page header: one line, details tucked away */
+.songh.compact { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 6px; }
+.songh.compact h2 { font-size: clamp(20px, 2.4vw, 28px); }
+.songh.compact .writers { font-size: 13px; color: var(--mut); }
+.songh.compact .meta { margin: 0; font-size: 14px; gap: 12px; }
+.songmore { margin: 0 0 10px; font-size: 14px; }
+.songmore > summary { cursor: pointer; color: var(--mut); width: max-content; list-style: none; padding: 2px 0; }
+.songmore > summary::-webkit-details-marker { display: none; }
+.songmore > summary::before { content: '▸ '; }
+.songmore[open] > summary::before { content: '▾ '; }
+.songmore[open] { padding-bottom: 6px; }
+
+/* Full view: chart only — no title, song info, players or tags */
+.app.focus .songh, .app.focus .songmore, .app.focus .meta, .app.focus .tags, .app.focus .listen, .app.focus .songactions { display: none !important; }
+.app.focus .scrollpane.fitting { padding-top: max(44px, calc(env(safe-area-inset-top) + 36px)); }
+/* Tighter spacing when fitting a song to the screen */
+.sheet.fit .ln { margin-bottom: .2em; line-height: 1.18; }
+.sheet.fit .sec { margin-bottom: .7em; }
