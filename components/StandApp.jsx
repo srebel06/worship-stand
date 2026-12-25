@@ -341,6 +341,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
             {leader && <button className={lead ? 'on' : ''} onClick={() => { setLead(!lead); setFollow(false); if (!lead) say('Open a set to lead it'); }}>Lead</button>}
             <button className={follow ? 'on' : ''} onClick={() => { setFollow(!follow); setLead(false); }}>Follow</button>
           </>)}
+          <ThemePicker onPick={(t) => { if (t !== 'auto') setPrefs((pr) => ({ ...pr, stage: t === 'dark' })); }} />
           <form action={signOut}><button className="link" title={me.email}>Sign out</button></form>
         </div>
       </div>
@@ -532,6 +533,25 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
   );
 }
 
+// Light / Dark / Auto (follows the device). Saved per device; applied early by the layout script.
+function ThemePicker({ onPick }) {
+  const [theme, setTheme] = useState('auto');
+  useEffect(() => { try { setTheme(localStorage.getItem('ws-theme') || 'auto'); } catch {} }, []);
+  const pick = (t) => {
+    setTheme(t);
+    try { t === 'auto' ? localStorage.removeItem('ws-theme') : localStorage.setItem('ws-theme', t); } catch {}
+    if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    onPick?.(t);
+  };
+  return (
+    <select className="themeSel" value={theme} onChange={(e) => pick(e.target.value)} aria-label="Theme" title="Light or dark theme">
+      <option value="auto">◐ Auto</option>
+      <option value="light">☀ Light</option>
+      <option value="dark">☾ Dark</option>
+    </select>
+  );
+}
+
 function SongView({ song, current, prefs, settings, showPdf, onChord, actions, onTag }) {
   const shown = shapeKey(current.key, current.capo); // the key the player reads
   const semis = semisBetween(song.key, shown);
@@ -604,24 +624,33 @@ function useFitToPage(ref, on, deps) {
         const paneBox = pane.getBoundingClientRect();
         const top = el.getBoundingClientRect().top - paneBox.top + pane.scrollTop;
         const padB = parseFloat(getComputedStyle(pane).paddingTop) || 16;
-        const H = Math.floor(pane.clientHeight - top - padB);
+        let after = 0; // keep the copyright/CCLI line on screen too
+        for (let n = el.nextElementSibling; n; n = n.nextElementSibling) if (n.classList.contains('ccli')) after += n.offsetHeight + (parseFloat(getComputedStyle(n).marginTop) || 0);
+        const H = Math.floor(pane.clientHeight - top - padB - after);
         const W = el.clientWidth;
         if (H < 160 || W < 200) { setFit(null); return; }
         const st = el.style, prev = { h: st.height, cc: st.columnCount, fs: st.getPropertyValue('--fs'), cf: st.columnFill };
         st.height = H + 'px'; st.columnFill = 'auto';
-        const fits = () => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= H + 1;
+        const lines = [...el.querySelectorAll('.ln:not(.note)')];
+        // Fits = nothing spills past the screen and no lyric line wraps onto a second row.
+        const fits = (px) => {
+          if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > H + 1) return false;
+          const maxH = px * 2.75;
+          for (const ln of lines) if (ln.offsetHeight > maxH) return false;
+          return true;
+        };
         const maxCols = Math.max(1, Math.min(4, Math.floor(W / 220)));
         let best = null;
         for (let c = 1; c <= maxCols; c++) {
           st.columnCount = String(c);
-          let lo = 10, hi = 44, ok = 0;
+          let lo = 10, hi = 32, ok = 0;
           while (lo <= hi) {
             const mid = (lo + hi) >> 1;
             st.setProperty('--fs', mid + 'px');
-            if (fits()) { ok = mid; lo = mid + 1; } else hi = mid - 1;
+            if (fits(mid)) { ok = mid; lo = mid + 1; } else hi = mid - 1;
           }
           // Bigger text wins; a second column must earn at least 2px to be worth splitting the song.
-          if (ok && (!best || ok >= best.fs + (c > best.cols ? 2 : 0))) best = { fs: ok, cols: c, h: H };
+          if (ok && (!best || ok >= best.fs + (c > best.cols ? 3 : 0))) best = { fs: ok, cols: c, h: H };
         }
         st.height = prev.h; st.columnCount = prev.cc; st.columnFill = prev.cf;
         if (prev.fs) st.setProperty('--fs', prev.fs); else st.removeProperty('--fs');

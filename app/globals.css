@@ -9,6 +9,9 @@
   --red: light-dark(#c1121f, #ff6b6b);
   --blue: light-dark(#0b4f8a, #7cb7ef);
 }
+html[data-theme='light'] { color-scheme: light; }
+html[data-theme='dark'] { color-scheme: dark; }
+.themeSel { width: auto; min-height: 38px; padding: 4px 8px; font-size: 14px; }
 * { box-sizing: border-box; min-width: 0; }
 html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 Inter, system-ui, sans-serif; }
@@ -318,3 +321,5 @@ aside .search button { flex: none; }
 /* Tighter spacing when fitting a song to the screen */
 .sheet.fit .ln { margin-bottom: .2em; line-height: 1.18; }
 .sheet.fit .sec { margin-bottom: .7em; }
+
+.scrollpane.fitting .ccli { margin-top: 8px; }
