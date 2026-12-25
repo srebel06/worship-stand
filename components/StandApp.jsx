@@ -113,7 +113,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
       const mine = songs.find((s) => s.scope === 'personal' && s.linked_song_id === it.song_id);
       const showMine = mine && useMine[it.song_id] !== false;
       const own = myCapo[it.song_id];
-      return { id: showMine ? mine.id : it.song_id, teamId: it.song_id, mineId: mine?.id, key: it.key || it.song_key, capo: own ?? (it.capo || 0), setCapo: it.capo || 0, ownCapo: own !== undefined, inSet: true };
+      return { id: showMine ? mine.id : it.song_id, teamId: it.song_id, mineId: mine?.id, key: it.key || it.song_key, capo: own ?? (it.capo || 0), setCapo: it.capo || 0, ownCapo: own !== undefined, inSet: true, setId: setData.id };
     }
     if ((tab === 'library' || tab === 'new') && songId) {
       const base = songs.find((s) => s.id === songId);
@@ -460,7 +460,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
                       {song.reference_url?.startsWith('https://') && <a href={song.reference_url} target="_blank" rel="noreferrer">Listen / reference link</a>}
                     </div>
                   )}
-                  <SongView song={song} current={current} prefs={prefs} settings={settings} showPdf={showPdf} onTag={(t) => { setTab('library'); setLibScope('team'); setTagFilter(t); setSongId(null); }}
+                  <SongView song={song} current={current} prefs={prefs} settings={settings} showPdf={showPdf} canEditNotes={song.scope === 'personal' || leader} onNotesSaved={(id) => getSong(id, true).catch(() => {})} onTag={(t) => { setTab('library'); setLibScope('team'); setTagFilter(t); setSongId(null); }}
                     onChord={(name) => { setPrefs((x) => ({ ...x, chords: true })); setTimeout(() => document.getElementById('chord-' + name)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60); }}
                     actions={!current.inSet && (
                       <SongActions song={song} songs={songs} me={me} leader={leader}
@@ -574,13 +574,19 @@ function ThemePicker({ onPick }) {
   );
 }
 
-function SongView({ song, current, prefs, settings, showPdf, onChord, actions, onTag }) {
+function SongView({ song, current, prefs, settings, showPdf, onChord, actions, onTag, canEditNotes, onNotesSaved }) {
   const shown = shapeKey(current.key, current.capo); // the key the player reads
   const semis = semisBetween(song.key, shown);
   const compact = prefs.fit && song.kind === 'chart' && !showPdf && !!song.body;
+  const hist = song.key_history || [];
+  const usual = transposeKey(song.key, song.capo || 0);
+  // Flag the last time it was played if that key differs from the key on screen now.
+  const lastDiff = hist.find((h) => dayNum(h.date) <= todayNum() && h.key && h.set_id !== current.setId);
+  const lastDiffShown = lastDiff && lastDiff.key !== current.key ? lastDiff : null;
   const metaRow = (
     <div className="meta">
       <span>Key <b>{current.key}</b>{current.key !== song.key && ` (written in ${song.key})`}</span>
+      {lastDiffShown && <span className="keynote" title="Tap Song info for the full key history">last done in {lastDiffShown.key} · {shortDate(lastDiffShown.date)}</span>}
       {current.capo > 0 && <span className="capo">Capo {current.capo} · {shown} shapes</span>}
       {song.bpm && <span><b>{song.bpm}</b> bpm</span>}
       {song.time_sig && <span><b>{song.time_sig}</b></span>}
@@ -591,6 +597,7 @@ function SongView({ song, current, prefs, settings, showPdf, onChord, actions, o
       {(song.tags || []).length > 0 && <div className="tags">{song.tags.map((t) => <button key={t} className="tagchip" onClick={() => onTag?.(t)} title={`All songs about ${t}`}>{t}</button>)}</div>}
       {actions}
       <Listen song={song} />
+      <SongNotes song={song} usual={usual} hist={hist} canEdit={canEditNotes} onSaved={onNotesSaved} />
     </>
   );
   return (
@@ -627,6 +634,45 @@ function SongView({ song, current, prefs, settings, showPdf, onChord, actions, o
         </div>
       )}
     </>
+  );
+}
+
+// Notes for a song plus its key history: every set it was in and the key used, so a key change
+// from earlier in the year is easy to spot the next time it comes up.
+function SongNotes({ song, usual, hist, canEdit, onSaved }) {
+  const [draft, setDraft] = useState(song.notes || '');
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setDraft(song.notes || ''); setEditing(false); }, [song.id, song.notes]);
+  const changes = hist.filter((h) => h.key && h.key !== usual);
+  const save = async () => {
+    setBusy(true);
+    try { await api('/api/songs/' + song.id, { method: 'PUT', body: { notesOnly: true, notes: draft } }); setEditing(false); onSaved?.(song.id); }
+    catch (e) { alert(e.message); }
+    setBusy(false);
+  };
+  return (
+    <div className="songnotes">
+      <div className="snhead"><b>Notes</b>{canEdit && !editing && <button className="linkish" onClick={() => setEditing(true)}>{song.notes ? 'Edit' : 'Add a note'}</button>}</div>
+      {editing ? (
+        <>
+          <textarea rows={4} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Arrangement, who sings, intro/outro, why the key was changed…" />
+          <div className="row"><button className="pri" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save note'}</button><button onClick={() => { setDraft(song.notes || ''); setEditing(false); }}>Cancel</button></div>
+        </>
+      ) : song.notes ? <p className="sntext">{song.notes}</p> : <p className="mut small">No notes yet.</p>}
+      <div className="snhead"><b>Key history</b><span className="mut small">usual key {usual}{changes.length ? ` · changed ${changes.length} time${changes.length === 1 ? '' : 's'}` : ''}</span></div>
+      {hist.length ? (
+        <ul className="khist">
+          {hist.map((h) => (
+            <li key={h.set_id + h.date} className={h.key && h.key !== usual ? 'chg' : ''}>
+              <span className="d">{shortDate(h.date)}{String(h.date).slice(0, 4) !== String(new Date().getFullYear()) ? ` ${String(h.date).slice(0, 4)}` : ''}</span>
+              <span className="k">{h.key || usual}{h.capo ? ` · capo ${h.capo}` : ''}</span>
+              <span className="mut">{h.name}{h.key && h.key !== usual ? ` — changed from ${usual}` : ''}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="mut small">Not in any setlist yet.</p>}
+    </div>
   );
 }
 
@@ -877,7 +923,7 @@ function SetEditor({ setData, setSetData, songs, leader, say, onBack, onPlay, on
           {items.map((it, i) => (
             <div className="setrow" key={it.id || i}>
               <span className="n">{i + 1}</span>
-              <span className="t">{it.title}{it.kind === 'pdf' && <span className="tag">PDF</span>}</span>
+              <span className="t">{it.title}{it.kind === 'pdf' && <span className="tag">PDF</span>}{(() => { const s = songs.find((x) => x.id === it.song_id); const k = it.key || it.song_key; if (!s || !k) return null; const u = usualKey(s); const lu = s.last_use; return k !== u ? <span className="keynote" title="This set uses a different key than the song's usual key">usually {u}{lu?.key && lu.set_id !== setData.id && lu.key !== u ? ` · last ${lu.key} ${shortDate(lu.date)}` : ''}</span> : lu?.key && lu.key !== u ? <span className="keynote" title="Last time it was played in a different key">last time {lu.key} ({shortDate(lu.date)})</span> : null; })()}</span>
               <select aria-label="Key" value={it.key || it.song_key} disabled={!leader} onChange={(e) => upd({ items: items.map((x, j) => j === i ? { ...x, key: e.target.value } : x) })}>{ALL_KEYS.map((k) => <option key={k}>{k}</option>)}</select>
               <select aria-label="Capo" value={it.capo || 0} disabled={!leader} onChange={(e) => upd({ items: items.map((x, j) => j === i ? { ...x, capo: Number(e.target.value) } : x) })}>{Array.from({ length: 10 }, (_, c) => <option key={c} value={c}>{c ? 'Capo ' + c : 'No capo'}</option>)}</select>
               {leader && <><button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button aria-label="Move down" disabled={i === items.length - 1} onClick={() => move(i, 1)}>↓</button><button aria-label="Remove" onClick={() => upd({ items: items.filter((_, j) => j !== i) })}>✕</button></>}
@@ -886,7 +932,7 @@ function SetEditor({ setData, setSetData, songs, leader, say, onBack, onPlay, on
           ))}
           {items.length === 0 && <p className="hint">No songs yet.</p>}
         </div>
-        {leader && <AddToSet songs={songs} items={items} setDate={String(setData.service_date || '').slice(0, 10)} setId={setData.id} onAdd={(s) => upd({ items: [...items, { song_id: s.id, title: s.title, song_key: s.key, key: transposeKey(s.key, s.capo || 0), capo: s.capo || 0, kind: s.kind }] })} />}
+        {leader && <AddToSet songs={songs} items={items} setDate={String(setData.service_date || '').slice(0, 10)} setId={setData.id} onAdd={(s) => upd({ items: [...items, { song_id: s.id, title: s.title, song_key: s.key, key: lastKey(s), capo: s.last_use?.key ? (s.last_use.capo || 0) : (s.capo || 0), kind: s.kind }] })} />}
       </div>
     </>
   );
@@ -1383,7 +1429,7 @@ function AddToSet({ songs, items, onAdd, setDate, setId }) {
       ) : (
         <select value="" aria-label="Add a song" onChange={(e) => { const s = songs.find((x) => x.id === e.target.value); if (s) onAdd(s); }}>
           <option value="">Add a song from the library…</option>
-          {list.map((s) => { const near = usesNear(s, setDate, setId); return <option key={s.id} value={s.id}>{near.length ? '⚠ ' : ''}{s.title} ({transposeKey(s.key, s.capo || 0)}{s.capo ? `, capo ${s.capo}` : ''}){near.length ? ` — ${nearText(near, setDate)}` : ''}</option>; })}
+          {list.map((s) => { const near = usesNear(s, setDate, setId); return <option key={s.id} value={s.id}>{near.length ? '⚠ ' : ''}{s.title} ({keyChanged(s) ? `last in ${s.last_use.key}, usually ${usualKey(s)}` : `${usualKey(s)}${s.capo ? `, capo ${s.capo}` : ''}`}){near.length ? ` — ${nearText(near, setDate)}` : ''}</option>; })}
         </select>
       )}
     </div>
@@ -1416,6 +1462,10 @@ export function usesNear(song, date, excludeSetId, days = 21) {
   return (song.recent_uses || []).filter((u) => u.set_id !== excludeSetId && Math.abs(dayNum(u.date) - target) <= days);
 }
 const shortDate = (d) => { const [y, m, dd] = String(d).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+// The key a song goes into a new set in: the key it was last played in, so a key change sticks.
+export const usualKey = (s) => transposeKey(s?.key || 'G', s?.capo || 0);
+export const lastKey = (s) => s?.last_use?.key || usualKey(s);
+export const keyChanged = (s) => !!(s?.last_use?.key && s.last_use.key !== usualKey(s));
 export function nearText(uses, date) {
   const t = dayNum(date);
   return uses.map((u) => { const diff = dayNum(u.date) - t; const w = Math.abs(diff); const span = w === 0 ? 'same day' : w < 7 ? `${w} day${w === 1 ? '' : 's'}` : `${Math.round(w / 7)} wk${Math.round(w / 7) === 1 ? '' : 's'}`; return `${diff < 0 ? 'used' : 'also planned'} ${shortDate(u.date)} (${u.name}${w ? `, ${span} ${diff < 0 ? 'before' : 'after'}` : ''})`; }).join('; ');
@@ -1445,7 +1495,7 @@ function SetPicker({ song, sets, say, onClose, onAdded }) {
     try {
       const full = await api('/api/sets/' + set.id);
       if (full.items.some((i) => i.song_id === song.id)) { say(`Already in ${full.name}`); setBusy(false); onClose(); return; }
-      const items = [...full.items, { song_id: song.id, key: transposeKey(song.key, song.capo || 0), capo: song.capo || 0 }];
+      const items = [...full.items, { song_id: song.id, key: lastKey(song), capo: song.last_use?.key ? (song.last_use.capo || 0) : (song.capo || 0) }];
       await api('/api/sets/' + set.id, { method: 'PUT', body: { ...full, items } });
       say(`Added “${song.title}” to ${full.name}`);
       onAdded(set.id);

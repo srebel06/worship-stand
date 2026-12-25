@@ -7,7 +7,13 @@ import { link, cleanTags, cleanCapo } from '@/lib/links';
 export const GET = guarded(async (req, { params }, me) => {
   const { id } = await params;
   const row = await loadVisibleSong(id, me);
-  return row ? json(row) : json({ error: 'Not found' }, 404);
+  if (!row) return json({ error: 'Not found' }, 404);
+  // Every time the team has played it, newest first, with the key and capo used that day.
+  row.key_history = await sql`select st.id as set_id, st.name, st.service_date as date, i.key, i.capo
+    from set_items i join sets st on st.id = i.set_id
+    where i.song_id = ${row.linked_song_id || row.id} and st.service_date is not null
+    order by st.service_date desc limit 40`;
+  return json(row);
 });
 
 export const PUT = guarded(async (req, { params }, me) => {
@@ -35,13 +41,19 @@ export const PUT = guarded(async (req, { params }, me) => {
     return json({ ok: true, status });
   }
 
+  // Song notes on their own (from the song page), without touching the rest of the song.
+  if (b.notesOnly) {
+    await sql`update songs set notes=${String(b.notes || '').slice(0, 4000) || null}, updated_at=now() where id=${id}`;
+    return json({ ok: true });
+  }
+
   let status = cur.status;
   if (cur.scope === 'shared' && canEdit(me) && ['library', 'requested', 'declined'].includes(b.status)) status = b.status;
   await sql`update songs set title=${b.title || 'Untitled'}, artist=${b.artist || null}, ccli_number=${b.ccli_number || null}, copyright=${b.copyright || null},
     key=${b.key || 'G'}, bpm=${b.bpm || null}, time_sig=${b.time_sig || null}, kind=${b.kind === 'pdf' ? 'pdf' : 'chart'}, body=${b.body || null},
     pdf_key=${b.pdf_key || null}, pdf_name=${b.pdf_name || null}, reference_url=${b.reference_url || null}, request_note=${b.request_note || null},
     status=${status}, spotify_url=${link(b.spotify_url, 'spotify.com')}, apple_url=${link(b.apple_url, 'apple.com')}, youtube_url=${link(b.youtube_url, 'youtu')},
-    tags=${cleanTags(b.tags ?? cur.tags)}, capo=${cleanCapo(b.capo ?? cur.capo)}, updated_at=now() where id=${id}`;
+    tags=${cleanTags(b.tags ?? cur.tags)}, capo=${cleanCapo(b.capo ?? cur.capo)}, notes=${b.notes !== undefined ? String(b.notes || '').slice(0, 4000) || null : cur.notes}, updated_at=now() where id=${id}`;
   if (cur.pdf_key && b.pdf_key !== cur.pdf_key) await deletePdfIfUnused(cur.pdf_key);
   return json({ ok: true });
 });

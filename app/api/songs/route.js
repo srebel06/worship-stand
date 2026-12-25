@@ -10,7 +10,11 @@ export const GET = guarded(async (req, ctx, me) => {
            (select count(*)::int from set_items i where i.song_id = songs.id) as set_count,
            coalesce((select json_agg(json_build_object('date', st.service_date, 'set_id', st.id, 'name', st.name) order by st.service_date)
                      from set_items i join sets st on st.id = i.set_id
-                     where i.song_id = songs.id and st.service_date between current_date - 60 and current_date + 120), '[]') as recent_uses
+                     where i.song_id = songs.id and st.service_date between current_date - 60 and current_date + 120), '[]') as recent_uses,
+           (select json_build_object('key', i.key, 'capo', i.capo, 'date', st.service_date, 'name', st.name, 'set_id', st.id)
+              from set_items i join sets st on st.id = i.set_id
+             where i.song_id = coalesce(songs.linked_song_id, songs.id) and st.service_date <= current_date
+             order by st.service_date desc limit 1) as last_use
     from songs
     where (scope = 'shared' and (status <> 'declined' or updated_at > now() - interval '30 days'))
        or (scope = 'personal' and owner_email = ${me.email})

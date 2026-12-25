@@ -34,11 +34,12 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catc
 save();
 
 const ok = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-const visible = (s) => s.scope === 'shared' || s.owner_email === ME.email;
+const histOf = (sid) => db.items.filter((i) => i.song_id === sid).map((i) => { const st = db.sets.find((x) => x.id === i.set_id); return st && st.service_date ? { set_id: st.id, name: st.name, date: st.service_date, key: i.key, capo: i.capo } : null; }).filter(Boolean).sort((a, b) => b.date.localeCompare(a.date));
+  const visible = (s) => s.scope === 'shared' || s.owner_email === ME.email;
 
 async function handle(path, method, body) {
   let m;
-  if (path === '/api/songs' && method === 'GET') return ok(db.songs.filter(visible).filter((s) => s.status !== 'declined').sort((a, b) => a.title.localeCompare(b.title)).map(({ body, ...r }) => ({ ...r, tags: r.tags || [], capo: r.capo || 0, has_body: !!body, has_pdf: !!r.pdf_key, set_count: db.items.filter((i) => i.song_id === r.id).length, recent_uses: db.items.filter((i) => i.song_id === r.id).map((i) => { const st = db.sets.find((x) => x.id === i.set_id); return st && st.service_date ? { date: st.service_date, set_id: st.id, name: st.name } : null; }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date)) })));
+  if (path === '/api/songs' && method === 'GET') return ok(db.songs.filter(visible).filter((s) => s.status !== 'declined').sort((a, b) => a.title.localeCompare(b.title)).map(({ body, ...r }) => ({ ...r, tags: r.tags || [], capo: r.capo || 0, has_body: !!body, has_pdf: !!r.pdf_key, set_count: db.items.filter((i) => i.song_id === r.id).length, last_use: histOf(r.linked_song_id || r.id).find((h) => h.date <= today()) || null, recent_uses: db.items.filter((i) => i.song_id === r.id).map((i) => { const st = db.sets.find((x) => x.id === i.set_id); return st && st.service_date ? { date: st.service_date, set_id: st.id, name: st.name } : null; }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date)) })));
   if (path === '/api/songs' && method === 'POST') {
     const personal = body.scope === 'personal';
     const status = personal ? 'library' : body.status === 'requested' ? 'requested' : 'library';
@@ -54,7 +55,8 @@ async function handle(path, method, body) {
   if ((m = /^\/api\/songs\/([^/]+)$/.exec(path))) {
     const i = db.songs.findIndex((x) => x.id === m[1] && visible(x));
     if (i < 0) return ok({ error: 'Not found' }, 404);
-    if (method === 'GET') return ok(db.songs[i]);
+    if (method === 'GET') return ok({ ...db.songs[i], key_history: histOf(db.songs[i].linked_song_id || db.songs[i].id) });
+    if (method === 'PUT' && body.notesOnly) { db.songs[i].notes = body.notes || null; save(); return ok({ ok: true }); }
     if (method === 'DELETE') { db.songs.splice(i, 1); db.items = db.items.filter((x) => x.song_id !== m[1]); save(); return ok({ ok: true }); }
     if (body.moveToMine) {
       const n = db.items.filter((x) => x.song_id === m[1]).length;
