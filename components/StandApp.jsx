@@ -346,7 +346,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
     <div className={'app' + (focus ? ' focus' : '')}>
       {focus && <button className="exitFocus" onClick={exitFocus} aria-label="Exit focus mode">✕ Exit</button>}
       <div className="top">
-        <div className="brand">Worship <span>stand</span></div>
+        <div className="brand"><img className="brandLogo" src="/logo.png" alt="" width="30" height="30" />Worship <span>stand</span></div>
         <div className="tabs">
           <button className={tab === 'library' ? 'on' : ''} onClick={() => { setTab('library'); setDraft(null); }}>Library</button>
           <button className={tab === 'new' ? 'on' : ''} onClick={() => { setTab('new'); setDraft(null); setSongId(null); }}>New songs{requests.length > 0 && <span className="badge">{requests.length}</span>}</button>

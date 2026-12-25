@@ -15,6 +15,7 @@ export default function ForgotForm({ requestReset, resetPassword, setup = false 
     <main className="auth">
       {!step2 ? (
         <form action={(fd) => { setAgain(false); return sendAction(fd); }} className="authCard">
+          <img className="authLogo" src="/logo.png" alt="" width="72" height="72" />
           <h1>{title}</h1>
           <p className="mut">{setup ? 'Use the email your worship leader added to the team. We\'ll send you a 6-digit code to set your password.' : 'Enter your email and we\'ll send you a 6-digit code.'}</p>
           <label>Email<input name="email" type="email" required autoComplete="email" defaultValue={email} /></label>
@@ -24,6 +25,7 @@ export default function ForgotForm({ requestReset, resetPassword, setup = false 
         </form>
       ) : (
         <form action={resetAction} className="authCard">
+          <img className="authLogo" src="/logo.png" alt="" width="72" height="72" />
           <h1>{title}</h1>
           <p className="mut">If <b>{email}</b> has an account, a code is on its way from Neon Auth. Check spam if you don't see it in a minute.</p>
           <input type="hidden" name="email" value={email} />

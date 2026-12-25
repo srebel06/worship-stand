@@ -41,7 +41,10 @@ a { color: var(--blue); }
 /* app shell */
 .app { display: flex; flex-direction: column; height: 100dvh; }
 .top { display: flex; align-items: center; gap: 8px; padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left)); padding-top: max(10px, env(safe-area-inset-top)); border-bottom: 1px solid var(--line); }
-.brand { font-size: 22px; margin-right: 10px; }
+.brand { font-size: 22px; margin-right: 10px; display: inline-flex; align-items: center; gap: 8px; }
+.brand > span { margin-left: -2px; }
+.brandLogo { width: 30px; height: 30px; flex: none; }
+.authLogo { display: block; width: 72px; height: 72px; margin: 0 auto 10px; }
 .tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs button { flex: none; }

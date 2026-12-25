@@ -9,6 +9,7 @@ export default function AuthForm({ mode, action }) {
   return (
     <main className="auth">
       <form action={formAction} className="authCard">
+        <img className="authLogo" src="/logo.png" alt="" width="72" height="72" />
         <h1>Worship <span>stand</span></h1>
         <p className="mut">{up ? 'Create your account. Use the email your leader added to the team.' : 'Sign in to see this week’s charts.'}</p>
         {up && (<label>Name<input name="name" required autoComplete="name" /></label>)}
