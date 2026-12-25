@@ -95,6 +95,7 @@ async function handle(path, method, body) {
     if (method === 'DELETE') { db.members = db.members.filter((y) => y.email !== body.email); save(); return ok({ ok: true }); }
   }
   if (path === '/api/settings') { if (method === 'GET') return ok(db.settings); Object.assign(db.settings, body); delete db.settings.test_slack; save(); return ok({ ok: true }); }
+  if (path === '/api/capo') { db.capo = db.capo || {}; if (method === 'GET') return ok(db.capo); if (body.capo === null || body.capo === undefined) delete db.capo[body.song_id]; else db.capo[body.song_id] = Number(body.capo); save(); return ok({ ok: true }); }
   if (path === '/api/live') { if (method === 'GET') return ok(db.live); db.live = { ...body, leader: 'You', updated_at: new Date().toISOString() }; save(); return ok({ ok: true }); }
   if (path.startsWith('/api/report')) {
     const counts = {};

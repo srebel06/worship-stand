@@ -25,3 +25,6 @@ alter table songs add column youtube_url text;
 alter table songs add column tags text[] not null default '{}';
 alter table songs add column capo int not null default 0;
 create index songs_tags_idx on songs using gin (tags);
+
+-- Each person's own capo per song (key stays the setlist's)
+create table if not exists capo_prefs (email text not null, song_id uuid not null references songs(id) on delete cascade, capo int not null check (capo between 0 and 11), updated_at timestamptz not null default now(), primary key (email, song_id));

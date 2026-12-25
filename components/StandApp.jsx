@@ -47,6 +47,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const [setMode, setSetMode] = useState('edit'); // 'edit' | 'play'
   const [idx, setIdx] = useState(0);
   const [override, setOverride] = useState({}); // songId -> {key, capo} outside of sets
+  const [myCapo, setMyCapo] = useState({}); // songId -> my own capo (saved to my account)
   const [draft, setDraft] = useState(null);
   const [q, setQ] = useState('');
   const [libScope, setLibScope] = useState('team'); // 'team' | 'mine'
@@ -71,6 +72,8 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
     const w = window.innerWidth;
     setPrefs((p) => ({ ...p, fs: w < 1100 ? 16 : w > 1600 ? 20 : 18, ...saved }));
     try { setUseMine(JSON.parse(localStorage.getItem('ws-mine') || '{}')); } catch {}
+    try { setMyCapo(JSON.parse(localStorage.getItem('ws-capo') || '{}')); } catch {}
+    api('/api/capo').then((c) => { setMyCapo(c); try { localStorage.setItem('ws-capo', JSON.stringify(c)); } catch {} }).catch(() => {});
   }, []);
   useEffect(() => { try { localStorage.setItem('ws-mine', JSON.stringify(useMine)); } catch {} }, [useMine]);
   useEffect(() => { try { localStorage.setItem('ws-prefs', JSON.stringify(prefs)); } catch {} }, [prefs]);
@@ -109,16 +112,19 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
       if (!it) return null;
       const mine = songs.find((s) => s.scope === 'personal' && s.linked_song_id === it.song_id);
       const showMine = mine && useMine[it.song_id] !== false;
-      return { id: showMine ? mine.id : it.song_id, teamId: it.song_id, mineId: mine?.id, key: it.key || it.song_key, capo: it.capo || 0, inSet: true };
+      const own = myCapo[it.song_id];
+      return { id: showMine ? mine.id : it.song_id, teamId: it.song_id, mineId: mine?.id, key: it.key || it.song_key, capo: own ?? (it.capo || 0), setCapo: it.capo || 0, ownCapo: own !== undefined, inSet: true };
     }
     if ((tab === 'library' || tab === 'new') && songId) {
       const base = songs.find((s) => s.id === songId);
       const o = override[songId] || {};
-      const capo = o.capo ?? (base?.capo || 0);
-      return { id: songId, key: o.key || transposeKey(base?.key || 'G', base?.capo || 0), capo, inSet: false };
+      const capoKey = base?.linked_song_id || songId;
+      const own = myCapo[capoKey];
+      const capo = own ?? (base?.capo || 0);
+      return { id: songId, teamId: capoKey, key: o.key || transposeKey(base?.key || 'G', base?.capo || 0), capo, setCapo: base?.capo || 0, ownCapo: own !== undefined, inSet: false };
     }
     return null;
-  }, [tab, setData, setMode, idx, songId, songs, override, useMine]);
+  }, [tab, setData, setMode, idx, songId, songs, override, useMine, myCapo]);
 
   useEffect(() => { if (current?.id) getSong(current.id).catch((e) => say(e.message)); }, [current?.id]); // eslint-disable-line
   useEffect(() => { if (paneRef.current) paneRef.current.scrollTop = 0; setScrolling(false); setShowPdf(false); }, [current?.id, idx]);
@@ -127,7 +133,7 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
   const liveOn = !!settings.live_enabled;
   useEffect(() => {
     if (!liveOn || !lead || !current?.inSet || !setData) return;
-    api('/api/live', { method: 'POST', body: { set_id: setData.id, song_id: current.id, position: idx, key: current.key, capo: current.capo } }).catch((e) => say(e.message));
+    api('/api/live', { method: 'POST', body: { set_id: setData.id, song_id: current.id, position: idx, key: current.key, capo: current.setCapo ?? current.capo } }).catch((e) => say(e.message));
   }, [lead, liveOn, setData?.id, idx, current?.key, current?.capo]); // eslint-disable-line
 
   useEffect(() => {
@@ -199,6 +205,21 @@ export default function StandApp({ me, settings: initialSettings, signOut }) {
 
   // ---------- key / capo changes ----------
   const changeKeyCapo = async (patch) => {
+    // Capo is personal: save it to my account for this song, never to the set.
+    if ('capo' in patch) {
+      const songKey = current.teamId || current.id;
+      const val = patch.capo; // number, or null to go back to the default
+      setMyCapo((m) => {
+        const n = { ...m };
+        if (val === null) delete n[songKey]; else n[songKey] = val;
+        try { localStorage.setItem('ws-capo', JSON.stringify(n)); } catch {}
+        return n;
+      });
+      api('/api/capo', { method: 'PUT', body: { song_id: songKey, capo: val } }).catch((e) => say(e.message));
+      const { capo, ...rest } = patch;
+      if (!Object.keys(rest).length) return;
+      patch = rest;
+    }
     if (current.inSet) {
       const items = setData.items.map((it, i) => (i === idx ? { ...it, ...patch } : it));
       setSetData({ ...setData, items });
@@ -501,10 +522,11 @@ function Toolbar({ current, song, prefs, setPrefs, scrolling, setScrolling, onKe
         <button aria-label="Up a half step" onClick={() => onKeyCapo({ key: transposeKey(current.key, 1) })}>+</button>
       </div>
       <div className="grp">
-        <label htmlFor="capoSel">Capo</label>
+        <label htmlFor="capoSel" title={current.ownCapo ? 'Your own capo for this song' : current.inSet ? 'Capo from the setlist' : "Song's usual capo"}>Capo{current.ownCapo ? ' (mine)' : ''}</label>
         <select id="capoSel" value={current.capo} onChange={(e) => onKeyCapo({ capo: Number(e.target.value) })}>
           {Array.from({ length: 10 }, (_, i) => <option key={i} value={i}>{i === 0 ? '0' : i}</option>)}
         </select>
+        {current.ownCapo && <button className="iconBtn" title={`Go back to ${current.inSet ? 'the setlist' : 'the song'}'s capo (${current.setCapo || 'none'})`} aria-label="Use the default capo" onClick={() => onKeyCapo({ capo: null })}>↺</button>}
       </div>
       {song.kind === 'chart' && <button className={prefs.chords ? 'on' : ''} onClick={() => p({ chords: !prefs.chords })} title="Show how to play each chord">Chords</button>}
       {!isPdf && <button className={prefs.fit ? 'on' : ''} onClick={() => p({ fit: !prefs.fit })} title="Shrink or grow the chart so the whole song fits on the screen">Fit</button>}
